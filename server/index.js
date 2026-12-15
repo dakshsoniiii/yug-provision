@@ -24,6 +24,7 @@ const {
 const { seedDatabase, buildAutoVariants, buildSeoDescription } = require('./seed');
 
 const app = express();
+app.set('trust proxy', 1);
 const PORT = process.env.PORT || 3050;
 
 // ==================== CLOUDINARY / LOCAL MEDIA CONFIG ====================
@@ -1740,9 +1741,17 @@ app.delete(
   })
 );
 
-// Dynamic SEO robots.txt & sitemap.xml
+function getPublicOrigin(req) {
+  const host = req.get('host') || `localhost:${PORT}`;
+  const fwdProto = (req.headers['x-forwarded-proto'] || '').split(',')[0].trim();
+  const proto = fwdProto || (host.includes('onrender.com') ? 'https' : req.protocol || 'http');
+  return `${proto}://${host}`;
+}
+
+// Dynamic SEO robots.txt & sitemap.xml (RAM-cached for instant Googlebot fetch)
 app.get('/robots.txt', (req, res) => {
-  const host = `${req.protocol}://${req.get('host')}`;
+  const host = getPublicOrigin(req);
+  res.setHeader('Cache-Control', 'public, max-age=1800');
   res.type('text/plain').send(
     `User-agent: *\nAllow: /\nDisallow: /admin\nDisallow: /api/admin\nSitemap: ${host}/sitemap.xml\n`
   );
@@ -1751,17 +1760,15 @@ app.get('/robots.txt', (req, res) => {
 app.get(
   '/sitemap.xml',
   asyncHandler(async (req, res) => {
-    const host = `${req.protocol}://${req.get('host')}`;
-    const [cats, prods] = await Promise.all([
-      dbAll('SELECT slug FROM categories'),
-      dbAll('SELECT id, updated_at FROM products WHERE is_active = 1'),
-    ]);
-    const staticPages = ['', '/?page=about', '/?page=contact', '/?page=privacy', '/?page=terms'];
+    const host = getPublicOrigin(req);
+    const { categories: cats, products: prods } = await getStoreInitPayload();
+    const staticPages = ['/', '/?page=about', '/?page=contact', '/?page=privacy', '/?page=terms'];
     const urls = [
       ...staticPages.map((p) => `<url><loc>${host}${p}</loc><changefreq>daily</changefreq><priority>1.0</priority></url>`),
       ...cats.map((c) => `<url><loc>${host}/?category=${encodeURIComponent(c.slug)}</loc><changefreq>daily</changefreq><priority>0.8</priority></url>`),
       ...prods.map((p) => `<url><loc>${host}/?product=${p.id}</loc><changefreq>weekly</changefreq><priority>0.7</priority></url>`),
     ];
+    res.setHeader('Cache-Control', 'public, max-age=1800');
     res.type('application/xml').send(
       `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.join('\n')}\n</urlset>`
     );

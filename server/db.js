@@ -127,11 +127,22 @@ const SCHEMA_SQL = `
     sort_order INTEGER DEFAULT 0
   );
 
+  CREATE TABLE IF NOT EXISTS subcategories (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    category_slug TEXT NOT NULL,
+    name TEXT NOT NULL,
+    name_hi TEXT DEFAULT '',
+    slug TEXT UNIQUE NOT NULL,
+    icon TEXT DEFAULT '🏷️',
+    sort_order INTEGER DEFAULT 0
+  );
+
   CREATE TABLE IF NOT EXISTS products (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
     name_hi TEXT DEFAULT '',
     category_slug TEXT NOT NULL,
+    subcategory_slug TEXT DEFAULT '',
     brand TEXT DEFAULT '',
     unit TEXT DEFAULT '1 pc',
     mrp REAL NOT NULL,
@@ -284,6 +295,7 @@ const SCHEMA_SQL = `
   CREATE INDEX IF NOT EXISTS idx_notifications_user_id ON notifications(user_id, id DESC);
   CREATE INDEX IF NOT EXISTS idx_products_active ON products(is_active, is_featured DESC, id DESC);
   CREATE INDEX IF NOT EXISTS idx_products_cat ON products(category_slug, is_active);
+  CREATE INDEX IF NOT EXISTS idx_subcategories_cat ON subcategories(category_slug, sort_order);
   CREATE INDEX IF NOT EXISTS idx_push_user_id ON push_subscriptions(user_id);
   CREATE INDEX IF NOT EXISTS idx_push_viewer_key ON push_subscriptions(viewer_key);
 `;
@@ -304,6 +316,10 @@ async function initDatabase() {
       if (!prodCols.includes('variants_json')) {
         await dbExec("ALTER TABLE products ADD COLUMN variants_json TEXT DEFAULT '[]';");
       }
+      if (!prodCols.includes('subcategory_slug')) {
+        await dbExec("ALTER TABLE products ADD COLUMN subcategory_slug TEXT DEFAULT '';");
+      }
+      await dbExec('CREATE INDEX IF NOT EXISTS idx_products_subcat ON products(category_slug, subcategory_slug, is_active);');
       const ordCols = (await dbAll('PRAGMA table_info(orders)')).map((c) => c.name);
       if (!ordCols.includes('fulfillment_type')) {
         await dbExec("ALTER TABLE orders ADD COLUMN fulfillment_type TEXT DEFAULT 'delivery';");

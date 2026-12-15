@@ -38,6 +38,113 @@ const CATEGORIES = [
   { name: 'Monthly Rashan Combos', name_hi: 'मंथली राशन कॉम्बो', slug: 'combos', icon: '📦', color: '#dcfce7', sort_order: 10 },
 ];
 
+const SUBCATEGORIES = [
+  // Snacks & Biscuits (high product volume)
+  { category_slug: 'snacks-biscuits', name: 'Chips & Wafers', name_hi: 'चिप्स और वेफर्स', slug: 'chips-wafers', icon: '🥔', sort_order: 1 },
+  { category_slug: 'snacks-biscuits', name: 'Kurkure, Puffs & Nachos', name_hi: 'कुरकुरे, पफ्स और नाचोज़', slug: 'kurkure-crunchies', icon: '🌽', sort_order: 2 },
+  { category_slug: 'snacks-biscuits', name: 'Namkeen, Sev & Makhana', name_hi: 'नमकीन, सेव और मखाना', slug: 'namkeen-bhujia', icon: '🥨', sort_order: 3 },
+  { category_slug: 'snacks-biscuits', name: 'Biscuits & Cookies', name_hi: 'बिस्कुट और कुकीज़', slug: 'biscuits-cookies', icon: '🍪', sort_order: 4 },
+  { category_slug: 'snacks-biscuits', name: 'Noodles & Quick Bites', name_hi: 'मैगी और नूडल्स', slug: 'noodles-pasta', icon: '🍜', sort_order: 5 },
+  { category_slug: 'snacks-biscuits', name: 'Snack & Drink Combos', name_hi: 'स्नैक और ड्रिंक कॉम्बो', slug: 'snack-combos', icon: '🎁', sort_order: 6 },
+
+  // Atta, Rice & Dal
+  { category_slug: 'atta-rice-dal', name: 'Atta, Besan & Flours', name_hi: 'आटा और बेसन', slug: 'atta-flours', icon: '🌾', sort_order: 1 },
+  { category_slug: 'atta-rice-dal', name: 'Rice & Poha', name_hi: 'चावल और पोहा', slug: 'rice-poha', icon: '🍚', sort_order: 2 },
+  { category_slug: 'atta-rice-dal', name: 'Dal & Pulses', name_hi: 'दालें', slug: 'dal-pulses', icon: '🫘', sort_order: 3 },
+
+  // Oil, Ghee & Masala
+  { category_slug: 'oil-ghee-masala', name: 'Cooking Oils', name_hi: 'कुकिंग ऑयल', slug: 'cooking-oils', icon: '🫙', sort_order: 1 },
+  { category_slug: 'oil-ghee-masala', name: 'Pure Ghee', name_hi: 'शुद्ध घी', slug: 'pure-ghee', icon: '🧈', sort_order: 2 },
+  { category_slug: 'oil-ghee-masala', name: 'Spices & Masala', name_hi: 'मसाले', slug: 'spices-masala', icon: '🌶️', sort_order: 3 },
+
+  // Dairy, Bread & Eggs
+  { category_slug: 'dairy-bread', name: 'Milk & Dahi', name_hi: 'दूध और दही', slug: 'milk-curd', icon: '🥛', sort_order: 1 },
+  { category_slug: 'dairy-bread', name: 'Butter, Paneer & Cheese', name_hi: 'बटर और पनीर', slug: 'butter-paneer', icon: '🧀', sort_order: 2 },
+  { category_slug: 'dairy-bread', name: 'Bread & Bakery', name_hi: 'ब्रेड और बन', slug: 'bread-bakery', icon: '🍞', sort_order: 3 },
+
+  // Tea, Coffee & Drinks
+  { category_slug: 'tea-drinks', name: 'Tea & Coffee', name_hi: 'चाय और कॉफी', slug: 'tea-coffee', icon: '☕', sort_order: 1 },
+  { category_slug: 'tea-drinks', name: 'Cold Drinks & Juices', name_hi: 'कोल्ड ड्रिंक और जूस', slug: 'cold-drinks-juices', icon: '🥤', sort_order: 2 },
+  { category_slug: 'tea-drinks', name: 'Health Drinks', name_hi: 'हेल्थ ड्रिंक्स', slug: 'health-drinks', icon: '🥣', sort_order: 3 },
+
+  // Sugar, Salt & Dry Fruits
+  { category_slug: 'sugar-salt-dryfruits', name: 'Sugar, Salt & Jaggery', name_hi: 'चीनी, नमक और गुड़', slug: 'sugar-salt-jaggery', icon: '🧂', sort_order: 1 },
+  { category_slug: 'sugar-salt-dryfruits', name: 'Dry Fruits & Nuts', name_hi: 'ड्राई फ्रूट्स', slug: 'dryfruits-nuts', icon: '🥜', sort_order: 2 },
+
+  // Personal Care & Bath
+  { category_slug: 'personal-care', name: 'Bath & Oral Care', name_hi: 'साबुन और टूथपेस्ट', slug: 'bath-oral', icon: '🧼', sort_order: 1 },
+  { category_slug: 'personal-care', name: 'Hair & Skin Care', name_hi: 'हेयर और स्किन केयर', slug: 'hair-skin', icon: '🧴', sort_order: 2 },
+
+  // Cleaning & Laundry
+  { category_slug: 'cleaning-laundry', name: 'Detergents & Dishwash', name_hi: 'डिटर्जेंट और बर्तन जेल', slug: 'detergents-wash', icon: '🫧', sort_order: 1 },
+  { category_slug: 'cleaning-laundry', name: 'Floor & Toilet Cleaners', name_hi: 'फ्लोर और टॉयलेट क्लीनर', slug: 'cleaners-disinfectants', icon: '🧹', sort_order: 2 },
+
+  // Pooja & Festive
+  { category_slug: 'pooja-festive', name: 'Agarbatti & Kapoor', name_hi: 'अगरबत्ती और कपूर', slug: 'pooja-samagri', icon: '🪔', sort_order: 1 },
+];
+
+function suggestSubcategory(p) {
+  if (p.subcategory_slug) return p.subcategory_slug;
+  const cat = String(p.category_slug || '').toLowerCase();
+  const hay = `${p.name || ''} ${p.brand || ''} ${p.unit || ''}`.toLowerCase();
+
+  if (cat === 'snacks-biscuits') {
+    if (/pepsi|coke|coca-cola|sprite|thums up|monster|hell energy|ocean|o'cean|misfits|aashirvaad|sunfeast marie|\bcombo\b|\bbottle\b/.test(hay)) {
+      return 'snack-combos';
+    }
+    if (/biscuit|cookie|parle|good day|oreo|marie|rusk|cracker|bourbon|dark fantasy|britannia/.test(hay)) {
+      return 'biscuits-cookies';
+    }
+    if (/maggi|noodle|yippee|pasta|macaroni/.test(hay)) {
+      return 'noodles-pasta';
+    }
+    if (/kurkure|tedhe medhe|mad angles|no rulz|hashtags|nachos|puffcorn|puffs|bing?o xxx|popcorn/.test(hay)) {
+      return 'kurkure-crunchies';
+    }
+    if (/namkeen|bhujia|sev|mixture|makhana|haldiram|aakash|murukku|kodubale|shankarapalli|pakoda/.test(hay)) {
+      return 'namkeen-bhujia';
+    }
+    if (/chip|wafer|lay's|lays|balaji|uncle chipps|pringles|yellow diamond|too yumm|chheda|modern kitchens|bikaji.*chip|crax.*chip/.test(hay)) {
+      return 'chips-wafers';
+    }
+    return 'namkeen-bhujia';
+  }
+  if (cat === 'atta-rice-dal') {
+    if (/rice|basmati|poha|chawal/.test(hay)) return 'rice-poha';
+    if (/dal|pulse|arhar|toor|moong|chana dal|urad|masoor|rajma/.test(hay)) return 'dal-pulses';
+    return 'atta-flours';
+  }
+  if (cat === 'oil-ghee-masala') {
+    if (/ghee/.test(hay)) return 'pure-ghee';
+    if (/masala|mirch|haldi|jeera|dhaniya|spice|powder|turmeric|cumin/.test(hay)) return 'spices-masala';
+    return 'cooking-oils';
+  }
+  if (cat === 'dairy-bread') {
+    if (/bread|bun|pav|bakery/.test(hay)) return 'bread-bakery';
+    if (/butter|paneer|cheese/.test(hay)) return 'butter-paneer';
+    return 'milk-curd';
+  }
+  if (cat === 'tea-drinks') {
+    if (/bournvita|horlicks|boost|complan|health/.test(hay)) return 'health-drinks';
+    if (/cola|coke|pepsi|sprite|frooti|maaza|juice|soda|drink/.test(hay)) return 'cold-drinks-juices';
+    return 'tea-coffee';
+  }
+  if (cat === 'sugar-salt-dryfruits') {
+    if (/almond|badam|cashew|kaju|raisin|kishmish|pista|walnut|dates|khajoor|makhana/.test(hay)) return 'dryfruits-nuts';
+    return 'sugar-salt-jaggery';
+  }
+  if (cat === 'personal-care') {
+    if (/shampoo|oil|cream|lotion|face|hair/.test(hay)) return 'hair-skin';
+    return 'bath-oral';
+  }
+  if (cat === 'cleaning-laundry') {
+    if (/harpic|lizol|phenyl|toilet|floor|glass/.test(hay)) return 'cleaners-disinfectants';
+    return 'detergents-wash';
+  }
+  if (cat === 'pooja-festive') return 'pooja-samagri';
+  return '';
+}
+
 const DELIVERY_AREAS = [
   { name: 'Main Market & Jawahar Marg', eta: '15-20 mins', fee: 0, min_order: 99 },
   { name: 'Bus Stand & Gandhi Chowk', eta: '15-25 mins', fee: 0, min_order: 99 },
@@ -239,6 +346,20 @@ async function seedDatabase(forceProducts = false) {
       );
     }
 
+    // Subcategories
+    for (const sc of SUBCATEGORIES) {
+      await tx.run(
+        `INSERT OR IGNORE INTO subcategories (category_slug, name, name_hi, slug, icon, sort_order)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+        sc.category_slug,
+        sc.name,
+        sc.name_hi,
+        sc.slug,
+        sc.icon,
+        sc.sort_order
+      );
+    }
+
     // Delivery areas
     for (const a of DELIVERY_AREAS) {
       await tx.run(
@@ -274,11 +395,12 @@ async function seedDatabase(forceProducts = false) {
           if (dup) continue;
         }
         await tx.run(
-          `INSERT INTO products (name, name_hi, category_slug, brand, unit, mrp, price, stock, image_url, badge, is_featured, is_active, description, variants_json)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+          `INSERT INTO products (name, name_hi, category_slug, subcategory_slug, brand, unit, mrp, price, stock, image_url, badge, is_featured, is_active, description, variants_json)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
           p.name,
           p.name_hi || '',
           p.category_slug,
+          suggestSubcategory(p),
           p.brand || '',
           p.unit,
           p.mrp,
@@ -340,18 +462,21 @@ async function seedDatabase(forceProducts = false) {
       }
     }
     const needsDesc = !ep.description;
-    if (needsVariantSync || needsDesc) {
+    const needsSubcat = !ep.subcategory_slug;
+    const inferredSubcat = needsSubcat ? suggestSubcategory(ep) : ep.subcategory_slug;
+    if (needsVariantSync || needsDesc || (needsSubcat && inferredSubcat)) {
       toRepair.push({
         id: ep.id,
         vars: needsVariantSync ? JSON.stringify(buildAutoVariants(ep)) : ep.variants_json,
         desc: ep.description || buildSeoDescription(ep),
+        subcat: inferredSubcat || '',
       });
     }
   }
   if (toRepair.length > 0) {
     await withTransaction(async (tx) => {
       for (const r of toRepair) {
-        await tx.run('UPDATE products SET variants_json = ?, description = ? WHERE id = ?', r.vars, r.desc, r.id);
+        await tx.run('UPDATE products SET variants_json = ?, description = ?, subcategory_slug = ? WHERE id = ?', r.vars, r.desc, r.subcat, r.id);
       }
     });
   }
@@ -362,6 +487,8 @@ module.exports = {
   seedDatabase,
   STARTER_PRODUCTS,
   CATEGORIES,
+  SUBCATEGORIES,
+  suggestSubcategory,
   buildAutoVariants,
   buildSeoDescription,
 };

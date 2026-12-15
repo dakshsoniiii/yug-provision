@@ -46,6 +46,7 @@ export default function App() {
   const [loading, setLoading] = useState(!cachedInit);
   const [settings, setSettings] = useState(() => cachedInit?.settings || {});
   const [categories, setCategories] = useState(() => cachedInit?.categories || []);
+  const [subcategories, setSubcategories] = useState(() => cachedInit?.subcategories || []);
   const [areas, setAreas] = useState(() => cachedInit?.areas || []);
   const [coupons, setCoupons] = useState(() => cachedInit?.coupons || []);
   const [products, setProducts] = useState(() => cachedInit?.products || []);
@@ -127,9 +128,30 @@ export default function App() {
       const init = await apiFetch('/store/init');
       setSettings(init.settings || {});
       setCategories(init.categories || []);
+      setSubcategories(init.subcategories || []);
       setAreas(init.areas || []);
       setCoupons(init.coupons || []);
-      setProducts(init.products || []);
+      const freshProducts = init.products || [];
+      setProducts(freshProducts);
+
+      // Keep live stock status synced on any items sitting in cart
+      if (freshProducts.length > 0 && cartRef.current.length > 0) {
+        const prodMap = new Map(freshProducts.map((p) => [Number(p.id), p]));
+        let changed = false;
+        const syncedCart = cartRef.current.map((c) => {
+          const live = prodMap.get(Number(c.id));
+          const liveStock = live ? Number(live.stock ?? 0) : 0;
+          if (Number(c.stock ?? 0) !== liveStock) {
+            changed = true;
+            return { ...c, stock: liveStock };
+          }
+          return c;
+        });
+        if (changed) {
+          cartRef.current = syncedCart;
+          setCart(syncedCart);
+        }
+      }
       try {
         localStorage.setItem('yug_store_cache', JSON.stringify(init));
       } catch {}
@@ -163,23 +185,34 @@ export default function App() {
   }
 
   function handleAddToCart(product, selectedVariant = null) {
-    const unitLabel = selectedVariant?.label || product.unit;
-    const unitPrice = selectedVariant?.price ?? product.price;
-    const unitMrp = selectedVariant?.mrp ?? product.mrp;
-    const cartKey = `${product.id}:${unitLabel}`;
+    const liveProd = products.find((p) => Number(p.id) === Number(product?.id)) || product;
+    const availStock = Number(liveProd?.stock ?? 0);
+    if (!liveProd || availStock <= 0 || liveProd.is_active === 0) {
+      return false;
+    }
+
+    const unitLabel = selectedVariant?.label || liveProd.unit;
+    const unitPrice = selectedVariant?.price ?? liveProd.price;
+    const unitMrp = selectedVariant?.mrp ?? liveProd.mrp;
+    const cartKey = `${liveProd.id}:${unitLabel}`;
 
     const prev = cartRef.current;
     const existing = prev.find((i) => (i.cartKey || `${i.id}:${i.unit}`) === cartKey);
+    if (existing && existing.qty >= availStock) {
+      return false;
+    }
+
     const next = existing
       ? prev.map((i) =>
           (i.cartKey || `${i.id}:${i.unit}`) === cartKey
-            ? { ...i, qty: Math.min(product.stock || 99, i.qty + 1) }
+            ? { ...i, stock: availStock, qty: Math.min(availStock, i.qty + 1) }
             : i
         )
       : [
           ...prev,
           {
-            ...product,
+            ...liveProd,
+            stock: availStock,
             unit: unitLabel,
             price: unitPrice,
             mrp: unitMrp,
@@ -191,13 +224,22 @@ export default function App() {
     cartRef.current = next;
     setCart(next);
     syncAccountCart(next);
+    return true;
   }
 
   function handleUpdateQty(cartKeyOrId, newQty) {
     const prev = cartRef.current;
     const match = (i) => (i.cartKey || `${i.id}:${i.unit}`) === cartKeyOrId || i.id === cartKeyOrId;
     const next =
-      newQty <= 0 ? prev.filter((i) => !match(i)) : prev.map((i) => (match(i) ? { ...i, qty: newQty } : i));
+      newQty <= 0
+        ? prev.filter((i) => !match(i))
+        : prev.flatMap((i) => {
+            if (!match(i)) return [i];
+            const liveProd = products.find((p) => Number(p.id) === Number(i.id)) || i;
+            const availStock = Number(liveProd?.stock ?? 0);
+            if (availStock <= 0) return [];
+            return [{ ...i, stock: availStock, qty: Math.min(availStock, newQty) }];
+          });
     cartRef.current = next;
     setCart(next);
     syncAccountCart(next);
@@ -252,6 +294,7 @@ export default function App() {
       <AdminPanel
         settings={settings}
         categories={categories}
+        subcategories={subcategories}
         areas={areas}
         coupons={coupons}
         onBackToStore={backToStore}
@@ -264,6 +307,7 @@ export default function App() {
     <Storefront
       settings={settings}
       categories={categories}
+      subcategories={subcategories}
       products={products}
       areas={areas}
       coupons={coupons}

@@ -23,7 +23,7 @@ const {
   setSettingsBulk,
   getAllSettings,
 } = require('./db');
-const { seedDatabase, buildAutoVariants, buildSeoDescription } = require('./seed');
+const { seedDatabase, buildAutoVariants, buildSeoDescription, suggestSubcategory } = require('./seed');
 const {
   ensureVapidKeys,
   savePushSubscription,
@@ -51,6 +51,55 @@ if (cloudName && cloudKey && cloudSecret) {
     api_secret: cloudSecret,
     secure: true,
   });
+}
+
+function extractCloudinaryPublicId(imageUrl) {
+  if (!imageUrl || typeof imageUrl !== 'string') return null;
+  try {
+    const u = new URL(imageUrl);
+    if (!u.hostname.endsWith('res.cloudinary.com')) return null;
+    if (cloudName && !u.pathname.startsWith(`/${cloudName}/`)) return null;
+    const uploadMarker = '/upload/';
+    const idx = u.pathname.indexOf(uploadMarker);
+    if (idx === -1) return null;
+    const parts = u.pathname.slice(idx + uploadMarker.length).split('/').filter(Boolean);
+    const verIdx = parts.findIndex((seg) => /^v\d+$/.test(seg));
+    let assetParts = verIdx >= 0 ? parts.slice(verIdx + 1) : parts;
+    if (verIdx === -1) {
+      assetParts = assetParts.filter(
+        (seg, i) => !(i === 0 && (seg.includes(',') || /^(w|h|q|f|c|fl|g|ar|b|e|r|t|dpr)_/.test(seg)))
+      );
+    }
+    if (assetParts.length === 0) return null;
+    const joined = decodeURIComponent(assetParts.join('/'));
+    return joined.replace(/\.[a-zA-Z0-9]{2,5}$/, '');
+  } catch {
+    return null;
+  }
+}
+
+async function cleanupUnusedCloudinaryImages(urls = []) {
+  if (!isCloudinaryConfigured || !Array.isArray(urls) || urls.length === 0) return 0;
+  const uniqueUrls = [...new Set(urls.map((u) => String(u || '').trim()).filter(Boolean))];
+  let deletedCount = 0;
+
+  for (const url of uniqueUrls) {
+    const publicId = extractCloudinaryPublicId(url);
+    if (!publicId) continue;
+    try {
+      // Only destroy when no remaining product in DB references this image URL
+      const refRow = await dbGet('SELECT COUNT(*) as c FROM products WHERE image_url = ?', url);
+      if (Number(refRow?.c || 0) === 0) {
+        const res = await cloudinary.uploader.destroy(publicId, { invalidate: true });
+        if (res?.result === 'ok' || res?.result === 'not found') {
+          deletedCount++;
+        }
+      }
+    } catch (err) {
+      console.warn(`Cloudinary cleanup warning (${publicId}):`, err.message);
+    }
+  }
+  return deletedCount;
 }
 
 // Local uploads fallback when Cloudinary env vars are not set
@@ -547,15 +596,16 @@ async function getStoreInitPayload() {
   if (storeInitCache.data && now < storeInitCache.expiresAt) {
     return storeInitCache.data;
   }
-  const [settings, categories, areas, coupons, products] = await Promise.all([
+  const [settings, categories, subcategories, areas, coupons, products] = await Promise.all([
     getAllSettings(),
     dbAll('SELECT * FROM categories ORDER BY sort_order ASC, id ASC'),
+    dbAll('SELECT * FROM subcategories ORDER BY sort_order ASC, id ASC'),
     dbAll('SELECT * FROM delivery_areas WHERE is_active = 1 ORDER BY id ASC'),
     dbAll('SELECT * FROM coupons WHERE is_active = 1 ORDER BY id ASC'),
     dbAll('SELECT * FROM products WHERE is_active = 1 ORDER BY is_featured DESC, id DESC'),
   ]);
   const { admin_pin, vapid_private_key, ...publicSettings } = settings;
-  const payload = { settings: publicSettings, categories, areas, coupons, products };
+  const payload = { settings: publicSettings, categories, subcategories, areas, coupons, products };
   storeInitCache = { data: payload, expiresAt: now + STORE_CACHE_TTL_MS };
   return payload;
 }
@@ -577,12 +627,25 @@ app.get(
   })
 );
 
+// Get subcategories (all or filtered by category)
+app.get(
+  '/api/subcategories',
+  asyncHandler(async (req, res) => {
+    const { category } = req.query;
+    const rows =
+      category && category !== 'all'
+        ? await dbAll('SELECT * FROM subcategories WHERE category_slug = ? ORDER BY sort_order ASC, id ASC', category)
+        : await dbAll('SELECT * FROM subcategories ORDER BY sort_order ASC, id ASC');
+    res.json(rows);
+  })
+);
+
 // Get products with optional filtering
 app.get(
   '/api/products',
   asyncHandler(async (req, res) => {
-    const { category, search, featured, includeInactive } = req.query;
-    if (!includeInactive && (!category || category === 'all') && !search && featured !== '1') {
+    const { category, subcategory, search, featured, includeInactive } = req.query;
+    if (!includeInactive && (!category || category === 'all') && (!subcategory || subcategory === 'all') && !search && featured !== '1') {
       const { products } = await getStoreInitPayload();
       return res.json(products);
     }
@@ -596,6 +659,10 @@ app.get(
     if (category && category !== 'all') {
       sql += ' AND category_slug = ?';
       params.push(category);
+    }
+    if (subcategory && subcategory !== 'all') {
+      sql += ' AND subcategory_slug = ?';
+      params.push(subcategory);
     }
     if (featured === '1') {
       sql += ' AND is_featured = 1';
@@ -1075,45 +1142,50 @@ app.post(
     const verifiedItems = [];
 
     if (!isParchhi) {
-      const prodMap = new Map((storeData.products || []).map((p) => [Number(p.id), p]));
-      const missingIds = items
-        .map((it) => Number(it.product_id || it.id))
-        .filter((id) => Number.isFinite(id) && !prodMap.has(id));
-      if (missingIds.length > 0) {
-        const ph = missingIds.map(() => '?').join(', ');
-        const extraRows = await dbAll(`SELECT * FROM products WHERE id IN (${ph})`, ...missingIds);
-        for (const r of extraRows) prodMap.set(Number(r.id), r);
+      // Always validate stock freshly against DB so out-of-stock (stock <= 0) items can never be ordered
+      const prodIds = [...new Set(items.map((it) => Number(it.product_id || it.id)).filter((id) => Number.isFinite(id) && id > 0))];
+      const prodMap = new Map();
+      if (prodIds.length > 0) {
+        const ph = prodIds.map(() => '?').join(', ');
+        const dbRows = await dbAll(`SELECT * FROM products WHERE id IN (${ph})`, ...prodIds);
+        for (const r of dbRows) prodMap.set(Number(r.id), r);
       }
 
       for (const item of items) {
         const prod = prodMap.get(Number(item.product_id || item.id));
         const qty = Math.max(1, parseInt(item.qty, 10) || 1);
-        if (prod) {
-          let unitLabel = prod.unit;
-          let unitPrice = prod.price;
-          let unitMrp = prod.mrp;
-          if (item.variant_label && prod.variants_json) {
-            try {
-              const variants = JSON.parse(prod.variants_json);
-              const matched = variants.find((v) => v.label === item.variant_label);
-              if (matched) {
-                unitLabel = matched.label;
-                unitPrice = Number(matched.price) || prod.price;
-                unitMrp = Number(matched.mrp) || unitPrice;
-              }
-            } catch (_) {}
-          }
-          subtotal += unitPrice * qty;
-          verifiedItems.push({
-            product_id: prod.id,
-            product_name: prod.name,
-            unit: unitLabel,
-            qty,
-            price: unitPrice,
-            mrp: unitMrp,
-            image_url: prod.image_url || '',
+        if (!prod || !prod.is_active) {
+          return res.status(400).json({ error: `${item.name || 'One of the items'} is no longer available.` });
+        }
+        if (Number(prod.stock ?? 0) <= 0) {
+          return res.status(400).json({
+            error: `"${prod.name}" is currently Out of Stock. Please remove it from your cart before placing the order.`,
           });
         }
+        let unitLabel = prod.unit;
+        let unitPrice = prod.price;
+        let unitMrp = prod.mrp;
+        if (item.variant_label && prod.variants_json) {
+          try {
+            const variants = JSON.parse(prod.variants_json);
+            const matched = variants.find((v) => v.label === item.variant_label);
+            if (matched) {
+              unitLabel = matched.label;
+              unitPrice = Number(matched.price) || prod.price;
+              unitMrp = Number(matched.mrp) || unitPrice;
+            }
+          } catch (_) {}
+        }
+        subtotal += unitPrice * qty;
+        verifiedItems.push({
+          product_id: prod.id,
+          product_name: prod.name,
+          unit: unitLabel,
+          qty,
+          price: unitPrice,
+          mrp: unitMrp,
+          image_url: prod.image_url || '',
+        });
       }
     }
 
@@ -1378,7 +1450,7 @@ app.post(
   '/api/admin/products',
   requireAdmin,
   asyncHandler(async (req, res) => {
-    const { name, name_hi, category_slug, brand, unit, mrp, price, stock, image_url, badge, is_featured, description, variants_json } = req.body;
+    const { name, name_hi, category_slug, subcategory_slug, brand, unit, mrp, price, stock, image_url, badge, is_featured, description, variants_json } = req.body;
     if (!name || price === undefined) {
       return res.status(400).json({ error: 'Product name and selling price are required' });
     }
@@ -1388,23 +1460,26 @@ app.post(
       name: name.trim(),
       name_hi: name_hi || '',
       category_slug: category_slug || 'atta-rice-dal',
+      subcategory_slug: subcategory_slug || '',
       brand: brand || '',
       unit: unit || '1 pc',
       mrp: mrpVal,
       price: sellPrice,
       description: description || '',
     };
+    baseProd.subcategory_slug = baseProd.subcategory_slug || suggestSubcategory(baseProd);
     const finalVariants =
       variants_json && String(variants_json).trim() && String(variants_json) !== '[]'
         ? String(variants_json)
         : JSON.stringify(buildAutoVariants(baseProd));
 
     const info = await dbRun(
-      `INSERT INTO products (name, name_hi, category_slug, brand, unit, mrp, price, stock, image_url, badge, is_featured, is_active, description, variants_json)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+      `INSERT INTO products (name, name_hi, category_slug, subcategory_slug, brand, unit, mrp, price, stock, image_url, badge, is_featured, is_active, description, variants_json)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
       baseProd.name,
       baseProd.name_hi,
       baseProd.category_slug,
+      baseProd.subcategory_slug,
       baseProd.brand,
       baseProd.unit,
       baseProd.mrp,
@@ -1442,12 +1517,14 @@ app.post(
         name: String(p.name).trim(),
         name_hi: p.name_hi ? String(p.name_hi).trim() : '',
         category_slug: p.category_slug || 'atta-rice-dal',
+        subcategory_slug: p.subcategory_slug ? String(p.subcategory_slug).trim() : '',
         brand: p.brand ? String(p.brand).trim() : '',
         unit: p.unit ? String(p.unit).trim() : '1 pc',
         mrp: mrpVal,
         price: sellPrice,
         description: p.description || '',
       };
+      baseProd.subcategory_slug = baseProd.subcategory_slug || suggestSubcategory(baseProd);
       const finalVariants =
         p.variants_json && String(p.variants_json) !== '[]'
           ? String(p.variants_json)
@@ -1457,6 +1534,7 @@ app.post(
         baseProd.name,
         baseProd.name_hi,
         baseProd.category_slug,
+        baseProd.subcategory_slug,
         baseProd.brand,
         baseProd.unit,
         baseProd.mrp,
@@ -1474,9 +1552,9 @@ app.post(
     const CHUNK = 30;
     for (let i = 0; i < rows.length; i += CHUNK) {
       const slice = rows.slice(i, i + CHUNK);
-      const ph = slice.map(() => '(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)').join(', ');
+      const ph = slice.map(() => '(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)').join(', ');
       statements.push({
-        sql: `INSERT INTO products (name, name_hi, category_slug, brand, unit, mrp, price, stock, image_url, badge, is_featured, is_active, description, variants_json) VALUES ${ph}`,
+        sql: `INSERT INTO products (name, name_hi, category_slug, subcategory_slug, brand, unit, mrp, price, stock, image_url, badge, is_featured, is_active, description, variants_json) VALUES ${ph}`,
         args: slice.flat(),
       });
     }
@@ -1507,7 +1585,7 @@ app.patch(
     const existing = await dbGet('SELECT * FROM products WHERE id = ?', id);
     if (!existing) return res.status(404).json({ error: 'Product not found' });
 
-    const fields = ['name', 'name_hi', 'category_slug', 'brand', 'unit', 'mrp', 'price', 'stock', 'image_url', 'badge', 'is_featured', 'is_active', 'description', 'variants_json'];
+    const fields = ['name', 'name_hi', 'category_slug', 'subcategory_slug', 'brand', 'unit', 'mrp', 'price', 'stock', 'image_url', 'badge', 'is_featured', 'is_active', 'description', 'variants_json'];
     const updates = [];
     const values = [];
 
@@ -1538,24 +1616,31 @@ app.patch(
     values.push(id);
 
     await dbRun(`UPDATE products SET ${updates.join(', ')} WHERE id = ?`, ...values);
+    if (req.body.image_url !== undefined && req.body.image_url !== existing.image_url && existing.image_url) {
+      cleanupUnusedCloudinaryImages([existing.image_url]).catch(() => {});
+    }
     invalidateStoreCache();
     const updated = await dbGet('SELECT * FROM products WHERE id = ?', id);
     res.json(updated);
   })
 );
 
-// Delete product
+// Delete product (+ auto-delete unreferenced Cloudinary image)
 app.delete(
   '/api/admin/products/:id',
   requireAdmin,
   asyncHandler(async (req, res) => {
+    const existing = await dbGet('SELECT id, image_url FROM products WHERE id = ?', req.params.id);
     await dbRun('DELETE FROM products WHERE id = ?', req.params.id);
+    const cloudinaryCleaned = existing?.image_url
+      ? await cleanupUnusedCloudinaryImages([existing.image_url])
+      : 0;
     invalidateStoreCache();
-    res.json({ ok: true });
+    res.json({ ok: true, cloudinaryCleaned });
   })
 );
 
-// Bulk delete products
+// Bulk delete products (+ auto-delete unreferenced Cloudinary images)
 app.post(
   '/api/admin/products/bulk-delete',
   requireAdmin,
@@ -1563,11 +1648,13 @@ app.post(
     const { ids } = req.body;
     if (!Array.isArray(ids) || ids.length === 0) return res.status(400).json({ error: 'Provide product ids' });
     const cleanIds = ids.map(Number).filter((x) => Number.isFinite(x));
-    if (cleanIds.length === 0) return res.json({ deleted: 0 });
+    if (cleanIds.length === 0) return res.json({ deleted: 0, cloudinaryCleaned: 0 });
     const ph = cleanIds.map(() => '?').join(', ');
+    const rows = await dbAll(`SELECT image_url FROM products WHERE id IN (${ph})`, ...cleanIds);
     const info = await dbRun(`DELETE FROM products WHERE id IN (${ph})`, ...cleanIds);
+    const cloudinaryCleaned = await cleanupUnusedCloudinaryImages(rows.map((r) => r.image_url));
     invalidateStoreCache();
-    res.json({ deleted: info.changes });
+    res.json({ deleted: info.changes, cloudinaryCleaned });
   })
 );
 
@@ -1742,24 +1829,128 @@ app.delete(
   })
 );
 
-// Admin Category create
+// Admin Category create, update, delete
 app.post(
   '/api/admin/categories',
   requireAdmin,
   asyncHandler(async (req, res) => {
-    const { name, name_hi, icon, color } = req.body;
+    const { name, name_hi, icon, color, sort_order } = req.body;
     if (!name) return res.status(400).json({ error: 'Category name required' });
     const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
     const info = await dbRun(
-      'INSERT INTO categories (name, name_hi, slug, icon, color, sort_order) VALUES (?, ?, ?, ?, ?, 99)',
+      'INSERT INTO categories (name, name_hi, slug, icon, color, sort_order) VALUES (?, ?, ?, ?, ?, ?)',
       name.trim(),
       name_hi || '',
       slug,
       icon || '🛒',
-      color || '#ecfdf5'
+      color || '#ecfdf5',
+      sort_order !== undefined ? parseInt(sort_order, 10) : 99
     );
     invalidateStoreCache();
     res.status(201).json(await dbGet('SELECT * FROM categories WHERE id = ?', info.lastInsertRowid));
+  })
+);
+
+app.patch(
+  '/api/admin/categories/:id',
+  requireAdmin,
+  asyncHandler(async (req, res) => {
+    const { id } = req.params;
+    const existing = await dbGet('SELECT * FROM categories WHERE id = ?', id);
+    if (!existing) return res.status(404).json({ error: 'Category not found' });
+    const fields = ['name', 'name_hi', 'icon', 'color', 'sort_order'];
+    const updates = [];
+    const values = [];
+    for (const f of fields) {
+      if (req.body[f] !== undefined) {
+        updates.push(`${f} = ?`);
+        values.push(f === 'sort_order' ? parseInt(req.body[f], 10) || 0 : req.body[f]);
+      }
+    }
+    if (updates.length > 0) {
+      values.push(id);
+      await dbRun(`UPDATE categories SET ${updates.join(', ')} WHERE id = ?`, ...values);
+      invalidateStoreCache();
+    }
+    res.json(await dbGet('SELECT * FROM categories WHERE id = ?', id));
+  })
+);
+
+app.delete(
+  '/api/admin/categories/:id',
+  requireAdmin,
+  asyncHandler(async (req, res) => {
+    const existing = await dbGet('SELECT * FROM categories WHERE id = ?', req.params.id);
+    if (!existing) return res.status(404).json({ error: 'Category not found' });
+    await dbRun('DELETE FROM subcategories WHERE category_slug = ?', existing.slug);
+    await dbRun('DELETE FROM categories WHERE id = ?', req.params.id);
+    invalidateStoreCache();
+    res.json({ ok: true });
+  })
+);
+
+// Admin Subcategories CRUD
+app.post(
+  '/api/admin/subcategories',
+  requireAdmin,
+  asyncHandler(async (req, res) => {
+    const { category_slug, name, name_hi, icon, sort_order } = req.body;
+    if (!category_slug || !name || !String(name).trim()) {
+      return res.status(400).json({ error: 'Parent category and subcategory name are required' });
+    }
+    let baseSlug = String(name).trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
+    if (!baseSlug) baseSlug = `sub-${Date.now()}`;
+    const dup = await dbGet('SELECT id FROM subcategories WHERE slug = ?', baseSlug);
+    const slug = dup ? `${baseSlug}-${Date.now().toString(36).slice(-4)}` : baseSlug;
+    const info = await dbRun(
+      'INSERT INTO subcategories (category_slug, name, name_hi, slug, icon, sort_order) VALUES (?, ?, ?, ?, ?, ?)',
+      category_slug,
+      String(name).trim(),
+      name_hi || '',
+      slug,
+      icon || '🏷️',
+      sort_order !== undefined ? parseInt(sort_order, 10) : 50
+    );
+    invalidateStoreCache();
+    res.status(201).json(await dbGet('SELECT * FROM subcategories WHERE id = ?', info.lastInsertRowid));
+  })
+);
+
+app.patch(
+  '/api/admin/subcategories/:id',
+  requireAdmin,
+  asyncHandler(async (req, res) => {
+    const { id } = req.params;
+    const existing = await dbGet('SELECT * FROM subcategories WHERE id = ?', id);
+    if (!existing) return res.status(404).json({ error: 'Subcategory not found' });
+    const fields = ['category_slug', 'name', 'name_hi', 'icon', 'sort_order'];
+    const updates = [];
+    const values = [];
+    for (const f of fields) {
+      if (req.body[f] !== undefined) {
+        updates.push(`${f} = ?`);
+        values.push(f === 'sort_order' ? parseInt(req.body[f], 10) || 0 : req.body[f]);
+      }
+    }
+    if (updates.length > 0) {
+      values.push(id);
+      await dbRun(`UPDATE subcategories SET ${updates.join(', ')} WHERE id = ?`, ...values);
+      invalidateStoreCache();
+    }
+    res.json(await dbGet('SELECT * FROM subcategories WHERE id = ?', id));
+  })
+);
+
+app.delete(
+  '/api/admin/subcategories/:id',
+  requireAdmin,
+  asyncHandler(async (req, res) => {
+    const existing = await dbGet('SELECT * FROM subcategories WHERE id = ?', req.params.id);
+    if (!existing) return res.status(404).json({ error: 'Subcategory not found' });
+    await dbRun("UPDATE products SET subcategory_slug = '' WHERE subcategory_slug = ?", existing.slug);
+    await dbRun('DELETE FROM subcategories WHERE id = ?', req.params.id);
+    invalidateStoreCache();
+    res.json({ ok: true });
   })
 );
 
@@ -1836,7 +2027,32 @@ app.post(
   '/api/admin/products/bulk-adjust',
   requireAdmin,
   asyncHandler(async (req, res) => {
-    const { action, category_slug, percent, flat, stock_value } = req.body;
+    const { action, category_slug, subcategory_slug, ids, percent, flat, stock_value } = req.body;
+    if (action === 'set_subcategory') {
+      const cleanIds = Array.isArray(ids) ? ids.map(Number).filter((x) => Number.isFinite(x)) : [];
+      if (cleanIds.length === 0) return res.status(400).json({ error: 'Select at least one product' });
+      const ph = cleanIds.map(() => '?').join(', ');
+      const info = category_slug && category_slug !== 'all'
+        ? await dbRun(`UPDATE products SET category_slug = ?, subcategory_slug = ? WHERE id IN (${ph})`, category_slug, subcategory_slug || '', ...cleanIds)
+        : await dbRun(`UPDATE products SET subcategory_slug = ? WHERE id IN (${ph})`, subcategory_slug || '', ...cleanIds);
+      invalidateStoreCache();
+      return res.json({ updated: info.changes });
+    }
+    if (action === 'auto_subcategorize') {
+      const rows = await dbAll("SELECT * FROM products WHERE subcategory_slug IS NULL OR subcategory_slug = ''");
+      let updated = 0;
+      const stmts = [];
+      for (const r of rows) {
+        const sc = suggestSubcategory(r);
+        if (sc) {
+          stmts.push({ sql: 'UPDATE products SET subcategory_slug = ? WHERE id = ?', args: [sc, r.id] });
+          updated++;
+        }
+      }
+      if (stmts.length > 0) await dbBatch(stmts);
+      invalidateStoreCache();
+      return res.json({ updated });
+    }
     if (action === 'restock_low') {
       const target = parseInt(stock_value || '50', 10);
       const info = await dbRun('UPDATE products SET stock = ? WHERE stock <= 10', target);

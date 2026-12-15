@@ -19,6 +19,11 @@ import {
   Mail,
   Megaphone,
   Loader2,
+  Layers,
+  Plus,
+  Pencil,
+  Check,
+  X,
 } from 'lucide-react';
 import { apiFetch } from '../api';
 import FastProductUploader from './FastProductUploader';
@@ -30,11 +35,11 @@ import BroadcastTab from './BroadcastTab';
 
 const ORDER_STATUSES = ['All', 'Placed', 'Packing', 'Ready for Pickup', 'Out for Delivery', 'Delivered', 'Cancelled'];
 
-export default function AdminPanel({ settings, categories, areas, coupons, onBackToStore, onRefreshStore }) {
+export default function AdminPanel({ settings, categories, subcategories = [], areas, coupons, onBackToStore, onRefreshStore }) {
   const [pin, setPin] = useState(() => sessionStorage.getItem('yug_admin_pin') || '');
   const [pinInput, setPinInput] = useState('');
   const [authError, setAuthError] = useState('');
-  const [tab, setTab] = useState('upload'); // 'upload' | 'pos' | 'orders' | 'catalog' | 'analytics' | 'settings'
+  const [tab, setTab] = useState('upload'); // 'upload' | 'pos' | 'orders' | 'catalog' | 'categories' | 'analytics' | 'settings'
 
   const [stats, setStats] = useState(null);
   const [analytics, setAnalytics] = useState(null);
@@ -43,8 +48,17 @@ export default function AdminPanel({ settings, categories, areas, coupons, onBac
   const [adminProducts, setAdminProducts] = useState([]);
   const [catalogSearch, setCatalogSearch] = useState('');
   const [catalogCat, setCatalogCat] = useState('all');
+  const [catalogSubcat, setCatalogSubcat] = useState('all');
+  const [bulkSubcatTarget, setBulkSubcatTarget] = useState('');
   const [selectedProdIds, setSelectedProdIds] = useState([]);
   const [messages, setMessages] = useState([]);
+
+  // Categories & Subcategories Manager state
+  const [selectedParentCat, setSelectedParentCat] = useState(() => categories[0]?.slug || 'snacks-biscuits');
+  const [newCatForm, setNewCatForm] = useState({ name: '', name_hi: '', icon: '🛒', sort_order: '99' });
+  const [editingCat, setEditingCat] = useState(null);
+  const [newSubcatForm, setNewSubcatForm] = useState({ name: '', name_hi: '', icon: '🏷️', sort_order: '10' });
+  const [editingSubcat, setEditingSubcat] = useState(null);
 
   const [settingsForm, setSettingsForm] = useState({ ...settings, admin_pin: '' });
   const [newArea, setNewArea] = useState({ name: '', eta: '20-30 mins', fee: '10', min_order: '99' });
@@ -183,22 +197,26 @@ export default function AdminPanel({ settings, categories, areas, coupons, onBac
   }
 
   async function handleDeleteProduct(id, name) {
-    if (!window.confirm(`Delete "${name}"?`)) return;
+    if (!window.confirm(`Delete "${name}"? Its unused Cloudinary image will also be removed.`)) return;
     await withBusy(`prod-del-${id}`, async () => {
-      await apiFetch(`/admin/products/${id}`, { method: 'DELETE', adminPin: pin });
+      const res = await apiFetch(`/admin/products/${id}`, { method: 'DELETE', adminPin: pin });
       setAdminProducts((prev) => prev.filter((p) => p.id !== id));
       setSelectedProdIds((prev) => prev.filter((x) => x !== id));
       onRefreshStore();
       loadAdminData(pin);
-      flash(`Deleted ${name}`);
+      flash(
+        res.cloudinaryCleaned > 0
+          ? `Deleted ${name} & freed ${res.cloudinaryCleaned} Cloudinary image`
+          : `Deleted ${name}`
+      );
     });
   }
 
   async function handleBulkDeleteProducts() {
     if (selectedProdIds.length === 0) return;
-    if (!window.confirm(`Delete ${selectedProdIds.length} selected products permanently?`)) return;
+    if (!window.confirm(`Delete ${selectedProdIds.length} selected products permanently (including unused Cloudinary images)?`)) return;
     await withBusy('bulk-delete-prods', async () => {
-      await apiFetch('/admin/products/bulk-delete', {
+      const res = await apiFetch('/admin/products/bulk-delete', {
         method: 'POST',
         adminPin: pin,
         body: { ids: selectedProdIds },
@@ -206,7 +224,74 @@ export default function AdminPanel({ settings, categories, areas, coupons, onBac
       setSelectedProdIds([]);
       await loadAdminData(pin);
       onRefreshStore();
-      flash(`Deleted selected products`);
+      flash(
+        res.cloudinaryCleaned > 0
+          ? `Deleted ${res.deleted} products & cleaned ${res.cloudinaryCleaned} Cloudinary images`
+          : `Deleted ${res.deleted} selected products`
+      );
+    });
+  }
+
+  async function handleCreateCategory(e) {
+    e.preventDefault();
+    if (!newCatForm.name.trim()) return;
+    await withBusy('add-cat', async () => {
+      const created = await apiFetch('/admin/categories', { method: 'POST', adminPin: pin, body: newCatForm });
+      setNewCatForm({ name: '', name_hi: '', icon: '🛒', sort_order: '99' });
+      if (created?.slug) setSelectedParentCat(created.slug);
+      onRefreshStore();
+      flash(`Added category "${created.name}"`);
+    });
+  }
+
+  async function handleSaveCategoryEdit(cat) {
+    await withBusy(`edit-cat-${cat.id}`, async () => {
+      await apiFetch(`/admin/categories/${cat.id}`, { method: 'PATCH', adminPin: pin, body: cat });
+      setEditingCat(null);
+      onRefreshStore();
+      flash(`Updated category "${cat.name}"`);
+    });
+  }
+
+  async function handleDeleteCategory(cat) {
+    if (!window.confirm(`Delete category "${cat.name}" and its subcategories? Products will remain safe.`)) return;
+    await withBusy(`del-cat-${cat.id}`, async () => {
+      await apiFetch(`/admin/categories/${cat.id}`, { method: 'DELETE', adminPin: pin });
+      onRefreshStore();
+      flash(`Deleted category "${cat.name}"`);
+    });
+  }
+
+  async function handleCreateSubcategory(e) {
+    e.preventDefault();
+    if (!selectedParentCat || !newSubcatForm.name.trim()) return;
+    await withBusy('add-subcat', async () => {
+      const created = await apiFetch('/admin/subcategories', {
+        method: 'POST',
+        adminPin: pin,
+        body: { ...newSubcatForm, category_slug: selectedParentCat },
+      });
+      setNewSubcatForm({ name: '', name_hi: '', icon: '🏷️', sort_order: '10' });
+      onRefreshStore();
+      flash(`Added subcategory "${created.name}"`);
+    });
+  }
+
+  async function handleSaveSubcategoryEdit(sc) {
+    await withBusy(`edit-subcat-${sc.id}`, async () => {
+      await apiFetch(`/admin/subcategories/${sc.id}`, { method: 'PATCH', adminPin: pin, body: sc });
+      setEditingSubcat(null);
+      onRefreshStore();
+      flash(`Updated subcategory "${sc.name}"`);
+    });
+  }
+
+  async function handleDeleteSubcategory(sc) {
+    if (!window.confirm(`Delete subcategory "${sc.name}"? Products will keep their main category.`)) return;
+    await withBusy(`del-subcat-${sc.id}`, async () => {
+      await apiFetch(`/admin/subcategories/${sc.id}`, { method: 'DELETE', adminPin: pin });
+      onRefreshStore();
+      flash(`Deleted subcategory "${sc.name}"`);
     });
   }
 
@@ -324,9 +409,10 @@ export default function AdminPanel({ settings, categories, areas, coupons, onBac
   const filteredOrders = orders.filter((o) => orderFilter === 'All' || o.status === orderFilter);
   const filteredCatalog = adminProducts.filter((p) => {
     if (catalogCat !== 'all' && p.category_slug !== catalogCat) return false;
+    if (catalogSubcat !== 'all' && (p.subcategory_slug || '') !== catalogSubcat) return false;
     if (catalogSearch.trim()) {
       const q = catalogSearch.toLowerCase();
-      return `${p.name} ${p.name_hi} ${p.brand}`.toLowerCase().includes(q);
+      return `${p.name} ${p.name_hi} ${p.brand} ${p.subcategory_slug || ''}`.toLowerCase().includes(q);
     }
     return true;
   });
@@ -337,6 +423,7 @@ export default function AdminPanel({ settings, categories, areas, coupons, onBac
     { id: 'orders', icon: ShoppingBag, label: `Orders (${orders.length})` },
     { id: 'broadcast', icon: Megaphone, label: 'Broadcast Alerts' },
     { id: 'catalog', icon: Package, label: `Catalog (${adminProducts.length})` },
+    { id: 'categories', icon: Layers, label: `Categories & Sub (${subcategories.length})` },
     { id: 'analytics', icon: BarChart3, label: 'Analytics & Khata' },
     { id: 'inbox', icon: Mail, label: `Inquiries (${messages.length})` },
     { id: 'settings', icon: Settings, label: 'Store Settings' },
@@ -476,6 +563,7 @@ export default function AdminPanel({ settings, categories, areas, coupons, onBac
           <FastProductUploader
             adminPin={pin}
             categories={categories}
+            subcategories={subcategories}
             onProductsAdded={() => {
               loadAdminData(pin);
               onRefreshStore();
@@ -720,7 +808,10 @@ export default function AdminPanel({ settings, categories, areas, coupons, onBac
               </div>
               <select
                 value={catalogCat}
-                onChange={(e) => setCatalogCat(e.target.value)}
+                onChange={(e) => {
+                  setCatalogCat(e.target.value);
+                  setCatalogSubcat('all');
+                }}
                 className="px-3 py-2 text-sm border border-slate-200 rounded-xl bg-white"
               >
                 <option value="all">All Categories</option>
@@ -728,22 +819,76 @@ export default function AdminPanel({ settings, categories, areas, coupons, onBac
                   <option key={c.id} value={c.slug}>{c.name}</option>
                 ))}
               </select>
+              <select
+                value={catalogSubcat}
+                onChange={(e) => setCatalogSubcat(e.target.value)}
+                className="px-3 py-2 text-sm border border-slate-200 rounded-xl bg-white"
+              >
+                <option value="all">All Subcategories</option>
+                <option value="">Uncategorized</option>
+                {subcategories
+                  .filter((sc) => catalogCat === 'all' || sc.category_slug === catalogCat)
+                  .map((sc) => (
+                    <option key={sc.id || sc.slug} value={sc.slug}>{sc.icon} {sc.name}</option>
+                  ))}
+              </select>
             </div>
 
             {/* 1-Click Bulk Actions Bar */}
             <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs">
               <span className="font-extrabold text-slate-700">⚡ 1-Click Bulk Tools ({catalogCat === 'all' ? 'All Categories' : catalogCat}):</span>
-              <div className="flex flex-wrap gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
                 {selectedProdIds.length > 0 && (
-                  <button
-                    onClick={handleBulkDeleteProducts}
-                    disabled={busyKey === 'bulk-delete-prods'}
-                    className="px-3 py-1.5 rounded-lg bg-rose-600 text-white font-bold flex items-center gap-1 cursor-pointer disabled:opacity-75"
-                  >
-                    {busyKey === 'bulk-delete-prods' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
-                    {busyKey === 'bulk-delete-prods' ? 'Deleting...' : `Delete Selected (${selectedProdIds.length})`}
-                  </button>
+                  <>
+                    <select
+                      value={bulkSubcatTarget}
+                      onChange={(e) => setBulkSubcatTarget(e.target.value)}
+                      className="px-2 py-1.5 rounded-lg border border-slate-300 bg-white font-bold text-slate-700"
+                    >
+                      <option value="">Move {selectedProdIds.length} to Subcategory...</option>
+                      {subcategories
+                        .filter((sc) => catalogCat === 'all' || sc.category_slug === catalogCat)
+                        .map((sc) => (
+                          <option key={sc.id || sc.slug} value={`${sc.category_slug}::${sc.slug}`}>
+                            {sc.icon} {sc.name}
+                          </option>
+                        ))}
+                    </select>
+                    {bulkSubcatTarget && (
+                      <button
+                        onClick={() => {
+                          const [catSlug, subSlug] = bulkSubcatTarget.split('::');
+                          handleBulkAdjust(
+                            { action: 'set_subcategory', ids: selectedProdIds, category_slug: catSlug, subcategory_slug: subSlug },
+                            'Moved selected products to subcategory',
+                            'bulk-subcat'
+                          );
+                        }}
+                        disabled={busyKey === 'bulk-subcat'}
+                        className="px-3 py-1.5 rounded-lg bg-[#013d35] text-[#a6e75b] font-bold cursor-pointer disabled:opacity-75 inline-flex items-center gap-1"
+                      >
+                        {busyKey === 'bulk-subcat' && <Loader2 className="w-3 h-3 animate-spin" />}
+                        Apply Move
+                      </button>
+                    )}
+                    <button
+                      onClick={handleBulkDeleteProducts}
+                      disabled={busyKey === 'bulk-delete-prods'}
+                      className="px-3 py-1.5 rounded-lg bg-rose-600 text-white font-bold flex items-center gap-1 cursor-pointer disabled:opacity-75"
+                    >
+                      {busyKey === 'bulk-delete-prods' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
+                      {busyKey === 'bulk-delete-prods' ? 'Deleting...' : `Delete Selected (${selectedProdIds.length})`}
+                    </button>
+                  </>
                 )}
+                <button
+                  onClick={() => handleBulkAdjust({ action: 'auto_subcategorize' }, 'Auto-assigned empty subcategories', 'bulk-autosub')}
+                  disabled={busyKey === 'bulk-autosub'}
+                  className="px-3 py-1.5 rounded-lg bg-indigo-600 text-white font-bold cursor-pointer disabled:opacity-75 inline-flex items-center gap-1"
+                >
+                  {busyKey === 'bulk-autosub' && <Loader2 className="w-3 h-3 animate-spin" />}
+                  {busyKey === 'bulk-autosub' ? 'Assigning...' : 'Auto-Assign Subcategories'}
+                </button>
                 <button
                   onClick={() => handleBulkAdjust({ action: 'restock_low', stock_value: 50 }, 'Low-stock items restocked to 50', 'bulk-restock')}
                   disabled={busyKey === 'bulk-restock'}
@@ -810,9 +955,32 @@ export default function AdminPanel({ settings, categories, areas, coupons, onBac
                       <td className="p-2.5">
                         <div className="flex items-center gap-2.5">
                           <ProductThumb product={p} className="w-10 h-10 rounded-lg shrink-0" hideBrand />
-                          <div>
+                          <div className="space-y-1">
                             <div className="font-bold text-slate-800">{p.name}</div>
                             <div className="text-[11px] text-slate-400">{p.name_hi || p.brand}</div>
+                            <div className="flex flex-wrap gap-1">
+                              <select
+                                value={p.category_slug}
+                                onChange={(e) => handleInlineProductPatch(p.id, { category_slug: e.target.value, subcategory_slug: '' }, `prod-cat-${p.id}`)}
+                                className="px-1.5 py-0.5 text-[10px] font-bold border border-slate-200 rounded bg-slate-50 text-slate-700"
+                              >
+                                {categories.map((c) => (
+                                  <option key={c.id} value={c.slug}>{c.name}</option>
+                                ))}
+                              </select>
+                              <select
+                                value={p.subcategory_slug || ''}
+                                onChange={(e) => handleInlineProductPatch(p.id, { subcategory_slug: e.target.value }, `prod-subcat-${p.id}`)}
+                                className="px-1.5 py-0.5 text-[10px] font-bold border border-emerald-200 rounded bg-emerald-50/70 text-emerald-800"
+                              >
+                                <option value="">No Subcategory</option>
+                                {subcategories
+                                  .filter((sc) => sc.category_slug === p.category_slug)
+                                  .map((sc) => (
+                                    <option key={sc.id || sc.slug} value={sc.slug}>{sc.icon} {sc.name}</option>
+                                  ))}
+                              </select>
+                            </div>
                           </div>
                         </div>
                       </td>
@@ -877,6 +1045,323 @@ export default function AdminPanel({ settings, categories, areas, coupons, onBac
                   ))}
                 </tbody>
               </table>
+            </div>
+          </div>
+        )}
+
+        {/* TAB: CATEGORIES & SUBCATEGORIES MANAGER */}
+        {tab === 'categories' && (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+            {/* Main Categories Column */}
+            <div className="lg:col-span-5 bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 space-y-4">
+              <div>
+                <h3 className="font-black text-slate-900 text-base flex items-center gap-2">
+                  <Layers className="w-4 h-4 text-emerald-600" /> Main Categories ({categories.length})
+                </h3>
+                <p className="text-xs text-slate-500">Tap a category to manage its subcategories on the right.</p>
+              </div>
+
+              <form onSubmit={handleCreateCategory} className="grid grid-cols-6 gap-2 text-xs bg-slate-50 p-3 rounded-xl border border-slate-200">
+                <input
+                  placeholder="Icon"
+                  value={newCatForm.icon}
+                  onChange={(e) => setNewCatForm({ ...newCatForm, icon: e.target.value })}
+                  className="col-span-1 px-2 py-2 border border-slate-200 rounded-lg bg-white text-center"
+                />
+                <input
+                  required
+                  placeholder="Category Name *"
+                  value={newCatForm.name}
+                  onChange={(e) => setNewCatForm({ ...newCatForm, name: e.target.value })}
+                  className="col-span-3 px-2.5 py-2 border border-slate-200 rounded-lg bg-white"
+                />
+                <input
+                  placeholder="Hindi Name"
+                  value={newCatForm.name_hi}
+                  onChange={(e) => setNewCatForm({ ...newCatForm, name_hi: e.target.value })}
+                  className="col-span-2 px-2.5 py-2 border border-slate-200 rounded-lg bg-white"
+                />
+                <button
+                  type="submit"
+                  disabled={busyKey === 'add-cat'}
+                  className="col-span-6 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold flex items-center justify-center gap-1 cursor-pointer disabled:opacity-75"
+                >
+                  {busyKey === 'add-cat' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Plus className="w-3.5 h-3.5" />}
+                  Add New Main Category
+                </button>
+              </form>
+
+              <div className="divide-y divide-slate-100 max-h-[480px] overflow-y-auto space-y-1">
+                {categories.map((c) => {
+                  const isSelected = selectedParentCat === c.slug;
+                  const isEditing = editingCat?.id === c.id;
+                  const subCount = subcategories.filter((sc) => sc.category_slug === c.slug).length;
+                  const prodCount = adminProducts.filter((p) => p.category_slug === c.slug).length;
+                  return (
+                    <div
+                      key={c.id}
+                      onClick={() => !isEditing && setSelectedParentCat(c.slug)}
+                      className={`p-2.5 rounded-xl cursor-pointer transition border ${
+                        isSelected ? 'bg-emerald-50 border-emerald-400' : 'bg-white border-transparent hover:bg-slate-50'
+                      }`}
+                    >
+                      {isEditing ? (
+                        <div className="grid grid-cols-6 gap-1.5 text-xs" onClick={(e) => e.stopPropagation()}>
+                          <input
+                            value={editingCat.icon}
+                            onChange={(e) => setEditingCat({ ...editingCat, icon: e.target.value })}
+                            className="col-span-1 px-1.5 py-1 border rounded bg-white text-center"
+                          />
+                          <input
+                            value={editingCat.name}
+                            onChange={(e) => setEditingCat({ ...editingCat, name: e.target.value })}
+                            className="col-span-3 px-2 py-1 border rounded bg-white font-bold"
+                          />
+                          <input
+                            value={editingCat.name_hi || ''}
+                            onChange={(e) => setEditingCat({ ...editingCat, name_hi: e.target.value })}
+                            placeholder="Hindi"
+                            className="col-span-2 px-2 py-1 border rounded bg-white"
+                          />
+                          <div className="col-span-6 flex items-center justify-between pt-1">
+                            <div className="flex items-center gap-1.5">
+                              <span className="text-[10px] text-slate-500">Order:</span>
+                              <input
+                                type="number"
+                                value={editingCat.sort_order ?? 0}
+                                onChange={(e) => setEditingCat({ ...editingCat, sort_order: e.target.value })}
+                                className="w-14 px-1.5 py-0.5 border rounded bg-white"
+                              />
+                            </div>
+                            <div className="flex gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => handleSaveCategoryEdit(editingCat)}
+                                disabled={busyKey === `edit-cat-${c.id}`}
+                                className="px-2.5 py-1 rounded bg-emerald-600 text-white font-bold inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                <Check className="w-3 h-3" /> Save
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setEditingCat(null)}
+                                className="px-2 py-1 rounded bg-slate-200 text-slate-700 font-bold cursor-pointer"
+                              >
+                                <X className="w-3 h-3" />
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="flex items-center justify-between gap-2 text-xs">
+                          <div className="min-w-0">
+                            <div className="font-black text-slate-900 truncate">
+                              {c.icon} {c.name}
+                            </div>
+                            <div className="text-[11px] text-slate-500">
+                              {c.name_hi} • <b>{subCount}</b> subcategories • <b>{prodCount}</b> items
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
+                            <button
+                              type="button"
+                              onClick={() => setEditingCat({ ...c })}
+                              className="p-1.5 rounded-lg text-slate-500 hover:text-emerald-700 hover:bg-emerald-100 cursor-pointer"
+                              title="Edit category"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteCategory(c)}
+                              disabled={busyKey === `del-cat-${c.id}`}
+                              className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
+                              title="Delete category"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Subcategories Editor Column */}
+            <div className="lg:col-span-7 bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 space-y-4">
+              {(() => {
+                const parentObj = categories.find((c) => c.slug === selectedParentCat) || categories[0];
+                const parentSlug = parentObj?.slug || selectedParentCat;
+                const childSubcats = subcategories.filter((sc) => sc.category_slug === parentSlug);
+                return (
+                  <>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h3 className="font-black text-slate-900 text-base">
+                          {parentObj?.icon} Subcategories inside {parentObj?.name || parentSlug}
+                        </h3>
+                        <p className="text-xs text-slate-500">
+                          Customers see these as instant filter pills when tapping {parentObj?.name || 'this category'}.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCatalogCat(parentSlug);
+                          setCatalogSubcat('all');
+                          setTab('catalog');
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold cursor-pointer"
+                      >
+                        Manage Products in {parentObj?.name} →
+                      </button>
+                    </div>
+
+                    <form onSubmit={handleCreateSubcategory} className="grid grid-cols-1 sm:grid-cols-12 gap-2 text-xs bg-emerald-50/70 p-3 rounded-xl border border-emerald-200">
+                      <input
+                        placeholder="Icon"
+                        value={newSubcatForm.icon}
+                        onChange={(e) => setNewSubcatForm({ ...newSubcatForm, icon: e.target.value })}
+                        className="sm:col-span-2 px-2 py-2 border border-emerald-200 rounded-lg bg-white text-center"
+                      />
+                      <input
+                        required
+                        placeholder="Subcategory Name (e.g. Chips & Wafers) *"
+                        value={newSubcatForm.name}
+                        onChange={(e) => setNewSubcatForm({ ...newSubcatForm, name: e.target.value })}
+                        className="sm:col-span-5 px-2.5 py-2 border border-emerald-200 rounded-lg bg-white"
+                      />
+                      <input
+                        placeholder="Hindi Name (e.g. चिप्स)"
+                        value={newSubcatForm.name_hi}
+                        onChange={(e) => setNewSubcatForm({ ...newSubcatForm, name_hi: e.target.value })}
+                        className="sm:col-span-3 px-2.5 py-2 border border-emerald-200 rounded-lg bg-white"
+                      />
+                      <button
+                        type="submit"
+                        disabled={busyKey === 'add-subcat'}
+                        className="sm:col-span-2 py-2 rounded-lg bg-[#013d35] text-[#a6e75b] font-black flex items-center justify-center gap-1 cursor-pointer disabled:opacity-75"
+                      >
+                        {busyKey === 'add-subcat' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Plus className="w-3.5 h-3.5" />}
+                        Add
+                      </button>
+                    </form>
+
+                    <div className="divide-y divide-slate-100">
+                      {childSubcats.length === 0 ? (
+                        <div className="py-10 text-center text-xs text-slate-400">
+                          No subcategories in this category yet. Add one above!
+                        </div>
+                      ) : (
+                        childSubcats.map((sc) => {
+                          const isEd = editingSubcat?.id === sc.id;
+                          const itemCount = adminProducts.filter((p) => p.subcategory_slug === sc.slug).length;
+                          return (
+                            <div key={sc.id || sc.slug} className="py-2.5">
+                              {isEd ? (
+                                <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 text-xs bg-slate-50 p-2.5 rounded-xl border border-slate-200">
+                                  <input
+                                    value={editingSubcat.icon || ''}
+                                    onChange={(e) => setEditingSubcat({ ...editingSubcat, icon: e.target.value })}
+                                    className="sm:col-span-1 px-1.5 py-1.5 border rounded bg-white text-center"
+                                  />
+                                  <input
+                                    value={editingSubcat.name}
+                                    onChange={(e) => setEditingSubcat({ ...editingSubcat, name: e.target.value })}
+                                    className="sm:col-span-4 px-2 py-1.5 border rounded bg-white font-bold"
+                                  />
+                                  <input
+                                    value={editingSubcat.name_hi || ''}
+                                    onChange={(e) => setEditingSubcat({ ...editingSubcat, name_hi: e.target.value })}
+                                    placeholder="Hindi name"
+                                    className="sm:col-span-3 px-2 py-1.5 border rounded bg-white"
+                                  />
+                                  <input
+                                    type="number"
+                                    value={editingSubcat.sort_order ?? 0}
+                                    onChange={(e) => setEditingSubcat({ ...editingSubcat, sort_order: e.target.value })}
+                                    title="Sort order"
+                                    className="sm:col-span-1 px-1.5 py-1.5 border rounded bg-white text-center"
+                                  />
+                                  <div className="sm:col-span-3 flex items-center justify-end gap-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={() => handleSaveSubcategoryEdit(editingSubcat)}
+                                      disabled={busyKey === `edit-subcat-${sc.id}`}
+                                      className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white font-bold inline-flex items-center gap-1 cursor-pointer"
+                                    >
+                                      {busyKey === `edit-subcat-${sc.id}` ? <Loader2 className="w-3 h-3 animate-spin" /> : <Check className="w-3 h-3" />}
+                                      Save
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setEditingSubcat(null)}
+                                      className="px-2 py-1.5 rounded-lg bg-slate-200 text-slate-700 font-bold cursor-pointer"
+                                    >
+                                      <X className="w-3.5 h-3.5" />
+                                    </button>
+                                  </div>
+                                </div>
+                              ) : (
+                                <div className="flex items-center justify-between gap-2 text-xs">
+                                  <div className="flex items-center gap-2.5 min-w-0">
+                                    <span className="w-8 h-8 rounded-lg bg-slate-100 flex items-center justify-center text-base shrink-0">
+                                      {sc.icon || '🏷️'}
+                                    </span>
+                                    <div className="min-w-0">
+                                      <div className="font-bold text-slate-900 truncate">
+                                        {sc.name}{' '}
+                                        <span className="ml-1 px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[10px] font-black">
+                                          {itemCount} items
+                                        </span>
+                                      </div>
+                                      <div className="text-[11px] text-slate-400">
+                                        {sc.name_hi || '—'} • slug: <code>{sc.slug}</code> • order: {sc.sort_order}
+                                      </div>
+                                    </div>
+                                  </div>
+                                  <div className="flex items-center gap-1.5 shrink-0">
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setCatalogCat(parentSlug);
+                                        setCatalogSubcat(sc.slug);
+                                        setTab('catalog');
+                                      }}
+                                      className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold cursor-pointer"
+                                    >
+                                      View Items
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setEditingSubcat({ ...sc })}
+                                      className="p-1.5 rounded-lg text-slate-500 hover:text-emerald-700 hover:bg-emerald-50 cursor-pointer"
+                                      title="Edit subcategory"
+                                    >
+                                      <Pencil className="w-3.5 h-3.5" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleDeleteSubcategory(sc)}
+                                      disabled={busyKey === `del-subcat-${sc.id}`}
+                                      className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
+                                      title="Delete subcategory"
+                                    >
+                                      {busyKey === `del-subcat-${sc.id}` ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
+                                    </button>
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })
+                      )}
+                    </div>
+                  </>
+                );
+              })()}
             </div>
           </div>
         )}

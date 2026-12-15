@@ -75,6 +75,7 @@ function parseVariants(product) {
 export default function Storefront({
   settings,
   categories,
+  subcategories = [],
   products,
   areas,
   coupons,
@@ -105,7 +106,17 @@ export default function Storefront({
   } = useAppNavigation(categories[0]?.slug || 'atta-rice-dal');
 
   const { appTab, selectedCategory, splitCategory, search } = navState;
+  const [selectedSubcategory, setSelectedSubcategory] = useState('all');
+  const [splitSubcategory, setSplitSubcategory] = useState('all');
   const [weeklyCat, setWeeklyCat] = useState('atta-rice-dal');
+
+  useEffect(() => {
+    setSelectedSubcategory('all');
+  }, [selectedCategory]);
+
+  useEffect(() => {
+    setSplitSubcategory('all');
+  }, [splitCategory]);
   const [hintIdx, setHintIdx] = useState(0);
   const [listening, setListening] = useState(false);
   const [sortBy, setSortBy] = useState('featured');
@@ -245,12 +256,48 @@ export default function Storefront({
     return products.filter((p) => p.category_slug === weeklyCat && p.stock > 0).slice(0, 5);
   }, [products, weeklyCat]);
 
+  const categorySubcats = useMemo(() => {
+    if (selectedCategory === 'all') return [];
+    const counts = {};
+    for (const p of products) {
+      if (p.category_slug === selectedCategory && p.subcategory_slug) {
+        counts[p.subcategory_slug] = (counts[p.subcategory_slug] || 0) + 1;
+      }
+    }
+    return subcategories
+      .filter((sc) => sc.category_slug === selectedCategory && (counts[sc.slug] || 0) > 0)
+      .map((sc) => ({ ...sc, count: counts[sc.slug] || 0 }));
+  }, [subcategories, products, selectedCategory]);
+
+  const splitCategorySubcats = useMemo(() => {
+    const counts = {};
+    for (const p of products) {
+      if (p.category_slug === splitCategory && p.subcategory_slug) {
+        counts[p.subcategory_slug] = (counts[p.subcategory_slug] || 0) + 1;
+      }
+    }
+    return subcategories
+      .filter((sc) => sc.category_slug === splitCategory && (counts[sc.slug] || 0) > 0)
+      .map((sc) => ({ ...sc, count: counts[sc.slug] || 0 }));
+  }, [subcategories, products, splitCategory]);
+
+  const splitCategoryProducts = useMemo(() => {
+    return products.filter((p) => {
+      if (p.category_slug !== splitCategory) return false;
+      if (splitSubcategory !== 'all' && p.subcategory_slug !== splitSubcategory) return false;
+      return true;
+    });
+  }, [products, splitCategory, splitSubcategory]);
+
   const filteredProducts = useMemo(() => {
     const q = search.trim().toLowerCase();
     let list = products.filter((p) => {
       if (selectedCategory !== 'all' && p.category_slug !== selectedCategory) return false;
+      if (selectedCategory !== 'all' && selectedSubcategory !== 'all' && p.subcategory_slug !== selectedSubcategory) {
+        return false;
+      }
       if (q) {
-        const hay = `${p.name} ${p.name_hi} ${p.brand} ${p.unit} ${p.category_slug}`.toLowerCase();
+        const hay = `${p.name} ${p.name_hi} ${p.brand} ${p.unit} ${p.category_slug} ${p.subcategory_slug || ''}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -266,7 +313,7 @@ export default function Storefront({
       });
     }
     return list;
-  }, [products, selectedCategory, search, sortBy]);
+  }, [products, selectedCategory, selectedSubcategory, search, sortBy]);
 
   const favoriteProducts = useMemo(
     () => products.filter((p) => favorites.includes(p.id)),
@@ -289,15 +336,29 @@ export default function Storefront({
   }
 
   function addWithToast(product, variant) {
-    onAddToCart(product, variant);
+    if (Number(product?.stock ?? 0) <= 0) {
+      showToast(`⚠️ "${product?.name}" is currently Out of Stock`);
+      return false;
+    }
+    const added = onAddToCart(product, variant);
+    if (!added) {
+      showToast(`⚠️ Maximum available stock reached for ${product.name}`);
+      return false;
+    }
     showToast(`✓ Added ${product.name} (${variant.label})`, 'View Cart', () => openOverlay({ type: 'cart' }));
+    return true;
   }
 
   function handleAddKit(items) {
+    let addedAny = false;
     for (const row of items) {
-      for (let i = 0; i < row.qty; i++) onAddToCart(row.product);
+      if (Number(row.product?.stock ?? 0) <= 0) continue;
+      for (let i = 0; i < row.qty; i++) {
+        if (onAddToCart(row.product)) addedAny = true;
+      }
     }
-    openOverlay({ type: 'cart' });
+    if (addedAny) openOverlay({ type: 'cart' });
+    else showToast('⚠️ Selected kit items are currently Out of Stock');
   }
 
   function handleRepeatOrder(orderItems) {
@@ -468,7 +529,8 @@ export default function Storefront({
               <span className="font-black text-sm">{qty}</span>
               <button
                 onClick={() => onUpdateQty(cartKey, qty + 1)}
-                className="w-7 h-7 rounded-full bg-white/85 hover:bg-white flex items-center justify-center cursor-pointer"
+                disabled={qty >= Number(product.stock ?? 0)}
+                className="w-7 h-7 rounded-full bg-white/85 hover:bg-white flex items-center justify-center cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                 aria-label="Increase"
               >
                 <Plus className="w-3.5 h-3.5" />
@@ -958,6 +1020,44 @@ export default function Storefront({
                 </div>
               </div>
 
+              {/* Subcategory Pills inside selected category */}
+              {selectedCategory !== 'all' && categorySubcats.length > 0 && (
+                <div className="flex items-center gap-2 overflow-x-auto pb-1.5 pt-1 scrollbar-hide">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedSubcategory('all')}
+                    className={`shrink-0 px-3.5 py-1.5 rounded-full text-xs font-extrabold border transition cursor-pointer ${
+                      selectedSubcategory === 'all'
+                        ? 'bg-[#013d35] text-[#a6e75b] border-[#013d35] shadow-xs'
+                        : 'bg-[#f6f7f6] text-slate-700 border-[#eaedeb] hover:border-[#013d35]/40'
+                    }`}
+                  >
+                    All ({products.filter((p) => p.category_slug === selectedCategory).length})
+                  </button>
+                  {categorySubcats.map((sc) => {
+                    const active = selectedSubcategory === sc.slug;
+                    return (
+                      <button
+                        key={sc.id || sc.slug}
+                        type="button"
+                        onClick={() => setSelectedSubcategory(sc.slug)}
+                        className={`shrink-0 inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-extrabold border transition cursor-pointer ${
+                          active
+                            ? 'bg-[#013d35] text-[#a6e75b] border-[#013d35] shadow-xs'
+                            : 'bg-white text-[#0b221e] border-[#e2e6e3] hover:bg-[#e9f8d5]/60 hover:border-[#013d35]/40'
+                        }`}
+                      >
+                        <span>{sc.icon || '🏷️'}</span>
+                        <span>{lang === 'hi' && sc.name_hi ? sc.name_hi : sc.name}</span>
+                        <span className={`text-[10px] px-1.5 py-0.5 rounded-full ${active ? 'bg-white/15 text-white' : 'bg-slate-100 text-slate-500'}`}>
+                          {sc.count}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
               {filteredProducts.length === 0 ? (
                 <div className="rounded-3xl bg-[#f6f7f6] p-10 text-center space-y-3">
                   <div className="text-4xl">🛒</div>
@@ -1013,10 +1113,44 @@ export default function Storefront({
             <div className="flex-1 p-3 sm:p-5 overflow-y-auto space-y-4">
               <div className="flex items-center justify-between">
                 <h2 className="font-black text-base sm:text-lg text-[#0b221e]">{categories.find((c) => c.slug === splitCategory)?.name}</h2>
-                <span className="text-xs font-bold text-slate-500">{products.filter((p) => p.category_slug === splitCategory).length} items</span>
+                <span className="text-xs font-bold text-slate-500">{splitCategoryProducts.length} items</span>
               </div>
+              {splitCategorySubcats.length > 0 && (
+                <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-hide">
+                  <button
+                    type="button"
+                    onClick={() => setSplitSubcategory('all')}
+                    className={`shrink-0 px-3 py-1 rounded-full text-[11px] font-extrabold border cursor-pointer transition ${
+                      splitSubcategory === 'all'
+                        ? 'bg-[#013d35] text-[#a6e75b] border-[#013d35]'
+                        : 'bg-[#f6f7f6] text-slate-700 border-[#eaedeb] hover:border-[#013d35]/40'
+                    }`}
+                  >
+                    All ({products.filter((p) => p.category_slug === splitCategory).length})
+                  </button>
+                  {splitCategorySubcats.map((sc) => {
+                    const active = splitSubcategory === sc.slug;
+                    return (
+                      <button
+                        key={sc.id || sc.slug}
+                        type="button"
+                        onClick={() => setSplitSubcategory(sc.slug)}
+                        className={`shrink-0 inline-flex items-center gap-1 px-3 py-1 rounded-full text-[11px] font-extrabold border cursor-pointer transition ${
+                          active
+                            ? 'bg-[#013d35] text-[#a6e75b] border-[#013d35]'
+                            : 'bg-white text-slate-700 border-[#e2e6e3] hover:bg-[#e9f8d5]/60'
+                        }`}
+                      >
+                        <span>{sc.icon || '🏷️'}</span>
+                        <span>{lang === 'hi' && sc.name_hi ? sc.name_hi : sc.name}</span>
+                        <span className={`text-[10px] ${active ? 'text-white/80' : 'text-slate-400'}`}>({sc.count})</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
               <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
-                {products.filter((p) => p.category_slug === splitCategory).map((p) => renderFreshCard(p))}
+                {splitCategoryProducts.map((p) => renderFreshCard(p))}
               </div>
             </div>
           </div>
@@ -1039,17 +1173,40 @@ export default function Storefront({
                   <Heart className="w-5 h-5 text-rose-500 fill-rose-500" /> My Saved Wishlist ({favoriteProducts.length})
                 </h2>
               </div>
-              {favoriteProducts.length > 0 && (
-                <button
-                  onClick={() => {
-                    favoriteProducts.forEach((p) => onAddToCart(p));
-                    openOverlay({ type: 'cart' });
-                  }}
-                  className="px-4 py-2 rounded-full bg-[#013d35] text-[#a6e75b] text-xs font-black cursor-pointer"
-                >
-                  Add All Wishlist to Cart
-                </button>
-              )}
+              {favoriteProducts.length > 0 && (() => {
+                const inStockFavs = favoriteProducts.filter((p) => Number(p.stock ?? 0) > 0);
+                const outStockCount = favoriteProducts.length - inStockFavs.length;
+                return (
+                  <button
+                    disabled={inStockFavs.length === 0}
+                    onClick={() => {
+                      let added = 0;
+                      inStockFavs.forEach((p) => {
+                        if (onAddToCart(p)) added++;
+                      });
+                      if (added > 0) {
+                        if (outStockCount > 0) {
+                          showToast(`Added ${added} in-stock item(s) • ${outStockCount} sold-out skipped`);
+                        }
+                        openOverlay({ type: 'cart' });
+                      } else {
+                        showToast('⚠️ Saved wishlist items are currently Out of Stock');
+                      }
+                    }}
+                    className={`px-4 py-2 rounded-full text-xs font-black transition ${
+                      inStockFavs.length === 0
+                        ? 'bg-slate-200 text-slate-400 cursor-not-allowed'
+                        : 'bg-[#013d35] text-[#a6e75b] hover:bg-[#025247] cursor-pointer'
+                    }`}
+                  >
+                    {inStockFavs.length === 0
+                      ? 'All Wishlist Items Out of Stock'
+                      : outStockCount > 0
+                      ? `Add In-Stock to Cart (${inStockFavs.length})`
+                      : 'Add All Wishlist to Cart'}
+                  </button>
+                );
+              })()}
             </div>
             {favoriteProducts.length === 0 ? (
               <div className="bg-[#f6f7f6] rounded-3xl p-8 text-center space-y-3">
@@ -1401,6 +1558,11 @@ export default function Storefront({
                       <span className="text-[9px] font-bold">DISCOUNT</span>
                     </div>
                   )}
+                  {Number(quickProduct.stock ?? 0) <= 0 && (
+                    <div className="absolute inset-0 rounded-3xl bg-white/75 flex items-center justify-center">
+                      <span className="px-4 py-1.5 rounded-full bg-[#013d35] text-white text-xs font-black shadow">Sold Out • Unavailable</span>
+                    </div>
+                  )}
                 </div>
 
                 <div className="flex flex-col justify-between space-y-4">
@@ -1450,28 +1612,38 @@ export default function Storefront({
                   </div>
 
                   <div className="space-y-2.5 pt-2">
-                    <div className="flex gap-2">
-                      <button
-                        disabled={quickProduct.stock <= 0}
-                        onClick={() => {
-                          addWithToast(quickProduct, activeVar);
-                          closeOverlay('product');
-                        }}
-                        className="flex-1 py-3 rounded-full border-2 border-[#013d35] text-[#013d35] hover:bg-[#013d35] hover:text-white font-black text-xs cursor-pointer transition"
-                      >
-                        Add to basket
-                      </button>
-                      <button
-                        disabled={quickProduct.stock <= 0}
-                        onClick={() => {
-                          addWithToast(quickProduct, activeVar);
-                          replaceTopOverlay({ type: 'cart' });
-                        }}
-                        className="flex-1 py-3 rounded-full bg-[#a6e75b] hover:bg-[#95db45] text-[#013d35] font-black text-xs cursor-pointer"
-                      >
-                        Buy now
-                      </button>
-                    </div>
+                    {Number(quickProduct.stock ?? 0) <= 0 ? (
+                      <div className="space-y-2">
+                        <div className="p-2.5 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-bold text-center">
+                          Currently Out of Stock — Save to Wishlist to buy once restocked!
+                        </div>
+                        <button
+                          disabled
+                          className="w-full py-3 rounded-full bg-slate-200 text-slate-400 font-black text-xs cursor-not-allowed"
+                        >
+                          Unavailable (Sold Out)
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="flex gap-2">
+                        <button
+                          onClick={() => {
+                            if (addWithToast(quickProduct, activeVar)) closeOverlay('product');
+                          }}
+                          className="flex-1 py-3 rounded-full border-2 border-[#013d35] text-[#013d35] hover:bg-[#013d35] hover:text-white font-black text-xs cursor-pointer transition"
+                        >
+                          Add to basket
+                        </button>
+                        <button
+                          onClick={() => {
+                            if (addWithToast(quickProduct, activeVar)) replaceTopOverlay({ type: 'cart' });
+                          }}
+                          className="flex-1 py-3 rounded-full bg-[#a6e75b] hover:bg-[#95db45] text-[#013d35] font-black text-xs cursor-pointer"
+                        >
+                          Buy now
+                        </button>
+                      </div>
+                    )}
 
                     <button
                       onClick={(e) => toggleFavorite(quickProduct, e)}

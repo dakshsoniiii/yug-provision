@@ -22,6 +22,7 @@ export default function CartDrawer({
   if (!open) return null;
 
   const freeAbove = Number(settings.free_delivery_above || 299);
+  const hasOutOfStock = cart.some((item) => Number(item.stock ?? 1) <= 0);
   const subtotal = cart.reduce((sum, item) => sum + item.price * item.qty, 0);
   const mrpTotal = cart.reduce((sum, item) => sum + (item.mrp || item.price) * item.qty, 0);
   const itemSavings = Math.max(0, mrpTotal - subtotal);
@@ -139,7 +140,12 @@ export default function CartDrawer({
                 <ProductThumb product={item} className="w-16 h-16 rounded-lg shrink-0" />
                 <div className="flex-1 min-w-0">
                   <h4 className="font-semibold text-sm text-slate-800 truncate">{item.name}</h4>
-                  <p className="text-xs font-bold text-[#013d35]">{item.unit}</p>
+                  <div className="flex items-center gap-1.5">
+                    <p className="text-xs font-bold text-[#013d35]">{item.unit}</p>
+                    {Number(item.stock ?? 1) <= 0 && (
+                      <span className="px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 text-[10px] font-black">Out of Stock</span>
+                    )}
+                  </div>
                   <div className="flex items-center gap-2 mt-1">
                     <span className="font-bold text-sm text-slate-900">₹{item.price * item.qty}</span>
                     {item.mrp > item.price && (
@@ -159,7 +165,8 @@ export default function CartDrawer({
                     <span className="px-2.5 text-xs font-black text-white">{item.qty}</span>
                     <button
                       onClick={() => onUpdateQty(key, item.qty + 1)}
-                      className="p-1.5 hover:bg-emerald-900 cursor-pointer"
+                      disabled={Number(item.stock ?? 1) <= 0 || item.qty >= Number(item.stock ?? 99)}
+                      className="p-1.5 hover:bg-emerald-900 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                       aria-label="Increase"
                     >
                       <Plus className="w-3.5 h-3.5" />
@@ -250,11 +257,18 @@ export default function CartDrawer({
               )}
             </div>
 
+            {hasOutOfStock && (
+              <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-bold">
+                One or more items in your cart are currently Out of Stock. Remove them to proceed with checkout.
+              </div>
+            )}
+
             <button
               onClick={onProceedCheckout}
-              className="w-full py-3.5 px-4 rounded-full bg-[#a6e75b] hover:bg-[#95db45] text-[#013d35] font-black text-sm flex items-center justify-between shadow-md cursor-pointer transition"
+              disabled={hasOutOfStock}
+              className="w-full py-3.5 px-4 rounded-full bg-[#a6e75b] hover:bg-[#95db45] disabled:bg-slate-200 disabled:text-slate-400 disabled:cursor-not-allowed text-[#013d35] font-black text-sm flex items-center justify-between shadow-md cursor-pointer transition"
             >
-              <span>Proceed to Checkout • ₹{Math.max(0, subtotal - couponDiscount)}</span>
+              <span>{hasOutOfStock ? 'Remove Out-of-Stock Items' : `Proceed to Checkout • ₹${Math.max(0, subtotal - couponDiscount)}`}</span>
               <ArrowRight className="w-4 h-4" />
             </button>
           </div>

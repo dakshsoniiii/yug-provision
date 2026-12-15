@@ -27,7 +27,7 @@ const emptyRow = () => ({
   image_url: '',
 });
 
-export default function FastProductUploader({ adminPin, categories, onProductsAdded }) {
+export default function FastProductUploader({ adminPin, categories, subcategories = [], onProductsAdded }) {
   const [mode, setMode] = useState('rapid'); // 'rapid' | 'grid' | 'photos' | 'csv'
   const [toast, setToast] = useState('');
   const [error, setError] = useState('');
@@ -39,6 +39,7 @@ export default function FastProductUploader({ adminPin, categories, onProductsAd
     name_hi: '',
     brand: '',
     category_slug: 'atta-rice-dal',
+    subcategory_slug: '',
     unit: '1 kg',
     mrp: '',
     price: '',
@@ -136,6 +137,7 @@ export default function FastProductUploader({ adminPin, categories, onProductsAd
         name_hi: '',
         brand: '',
         category_slug: single.category_slug,
+        subcategory_slug: single.subcategory_slug,
         unit: single.unit,
         mrp: '',
         price: '',
@@ -417,6 +419,7 @@ export default function FastProductUploader({ adminPin, categories, onProductsAd
                         ...prev,
                         name: val,
                         category_slug: suggestCategoryFromName(val),
+                        subcategory_slug: '',
                       }));
                     }}
                     placeholder="e.g. Fortune Mustard Oil"
@@ -435,16 +438,31 @@ export default function FastProductUploader({ adminPin, categories, onProductsAd
               </div>
 
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                <div className="col-span-2">
+                <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1">Category (Auto-detected)</label>
                   <select
                     value={single.category_slug}
-                    onChange={(e) => setSingle({ ...single, category_slug: e.target.value })}
+                    onChange={(e) => setSingle({ ...single, category_slug: e.target.value, subcategory_slug: '' })}
                     className="w-full px-3 py-2.5 text-sm border border-slate-200 rounded-xl bg-white focus:outline-none focus:border-emerald-500"
                   >
                     {categories.map((c) => (
                       <option key={c.id} value={c.slug}>{c.icon} {c.name}</option>
                     ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Subcategory</label>
+                  <select
+                    value={single.subcategory_slug}
+                    onChange={(e) => setSingle({ ...single, subcategory_slug: e.target.value })}
+                    className="w-full px-3 py-2.5 text-sm border border-slate-200 rounded-xl bg-white focus:outline-none focus:border-emerald-500"
+                  >
+                    <option value="">✨ Auto-Detect</option>
+                    {subcategories
+                      .filter((sc) => sc.category_slug === single.category_slug)
+                      .map((sc) => (
+                        <option key={sc.id || sc.slug} value={sc.slug}>{sc.icon} {sc.name}</option>
+                      ))}
                   </select>
                 </div>
                 <div>

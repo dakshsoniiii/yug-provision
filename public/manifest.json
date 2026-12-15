@@ -1,0 +1,16 @@
+{
+  "name": "Yug Provision — Jobat Kirana & Daily Needs",
+  "short_name": "Yug Provision",
+  "description": "Jobat's #1 Fresh Grocery & Kirana Delivery App",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#013d35",
+  "theme_color": "#013d35",
+  "icons": [
+    {
+      "src": "/favicon.png",
+      "sizes": "256x256",
+      "type": "image/png"
+    }
+  ]
+}

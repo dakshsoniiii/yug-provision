@@ -96,6 +96,7 @@ export default function PayOrderModal({ open, onClose, order, settings, onPaymen
             storeName={settings.store_name || 'Yug Provision'}
             amount={order.total}
             orderNumber={order.order_number}
+            qrDataUrl={qrUrl}
             compact
           />
 

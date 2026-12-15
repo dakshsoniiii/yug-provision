@@ -215,6 +215,7 @@ export default function CheckoutModal({
                   storeName={settings.store_name}
                   amount={placedOrder.total}
                   orderNumber={placedOrder.order_number}
+                  qrDataUrl={qrUrl}
                 />
               </div>
             )}

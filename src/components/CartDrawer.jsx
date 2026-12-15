@@ -65,7 +65,7 @@ export default function CartDrawer({
       <div className="fixed inset-0" onClick={onClose} />
       <div className="relative z-10 w-full max-w-md bg-white h-full flex flex-col shadow-2xl">
         {/* Header */}
-        <div className="px-5 py-4 border-b border-[#e8e8ed] flex items-center justify-between bg-white text-[#02060c]">
+        <div className="px-5 pb-4 safe-pt-drawer border-b border-[#e8e8ed] flex items-center justify-between bg-white text-[#02060c]">
           <div className="flex items-center gap-2.5">
             <div className="w-9 h-9 rounded-xl bg-orange-50 text-[#ff5200] flex items-center justify-center">
               <ShoppingBag className="w-5 h-5" />
@@ -174,7 +174,7 @@ export default function CartDrawer({
 
         {/* Coupons & Summary */}
         {cart.length > 0 && (
-          <div className="border-t border-slate-200 bg-slate-50 p-4 space-y-3">
+          <div className="border-t border-slate-200 bg-slate-50 px-4 pt-4 safe-pb-drawer space-y-3">
             {/* Coupon Box */}
             <div className="bg-white rounded-xl p-3 border border-slate-200">
               <div className="flex gap-2">

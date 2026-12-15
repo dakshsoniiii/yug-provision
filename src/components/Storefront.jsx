@@ -477,9 +477,9 @@ export default function Storefront({
   }
 
   return (
-    <div className="min-h-screen flex flex-col bg-white pb-16 lg:pb-0">
+    <div className="min-h-screen flex flex-col bg-white mobile-page-pb lg:pb-0">
       {/* ==================== TOP HEADER (DEEP FOREST #013D35 + CUSTOM BRAND LOGO) ==================== */}
-      <header className="sticky top-0 z-30 bg-[#013d35] text-white shadow-md">
+      <header className="sticky top-0 z-30 bg-[#013d35] text-white shadow-md safe-pt">
         <div className="max-w-7xl mx-auto px-3 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
           {/* Left: Brand Logo + Locality */}
           <div className="flex items-center gap-2 sm:gap-4 min-w-0">
@@ -1192,7 +1192,11 @@ export default function Storefront({
 
       {/* Auto Notification Permission / iPhone Safari Setup Prompt on Load */}
       {autoPromptMode && !livePopup && (
-        <div className="fixed bottom-20 lg:bottom-6 left-3 right-3 sm:left-auto sm:right-5 sm:w-[400px] z-50 bg-[#013d35] text-white rounded-3xl shadow-2xl border-2 border-[#a6e75b] p-4 animate-slide-up">
+        <div
+          className={`fixed ${
+            totalCartItems > 0 ? 'mobile-above-cart' : 'mobile-above-nav'
+          } lg:bottom-6 left-3 right-3 sm:left-auto sm:right-5 sm:w-[400px] z-50 bg-[#013d35] text-white rounded-3xl shadow-2xl border-2 border-[#a6e75b] p-4 animate-slide-up`}
+        >
           <div className="flex items-start justify-between gap-2">
             <div className="flex items-center gap-2.5">
               <div className="w-9 h-9 rounded-2xl bg-[#a6e75b] text-[#013d35] flex items-center justify-center shrink-0">
@@ -1237,7 +1241,7 @@ export default function Storefront({
 
       {/* Live Incoming Real-Time Notification Card Toast */}
       {livePopup && (
-        <div className="fixed top-20 right-3 left-3 sm:left-auto sm:w-96 z-50 bg-white rounded-3xl shadow-2xl border-2 border-[#013d35] overflow-hidden animate-slide-up">
+        <div className="fixed mobile-below-header sm:top-20 right-3 left-3 sm:left-auto sm:w-96 z-50 bg-white rounded-3xl shadow-2xl border-2 border-[#013d35] overflow-hidden animate-slide-up">
           {livePopup.image_url && (
             <img src={livePopup.image_url} alt={livePopup.title} className="w-full h-36 object-cover border-b border-slate-100" />
           )}
@@ -1270,7 +1274,11 @@ export default function Storefront({
 
       {/* Toast Notification (Cart & Wishlist) */}
       {toastMsg && (
-        <div className="fixed bottom-32 lg:bottom-20 right-3 z-40 bg-[#013d35] text-white px-4 py-2.5 rounded-full shadow-2xl flex items-center gap-3 animate-slide-up">
+        <div
+          className={`fixed ${
+            totalCartItems > 0 ? 'mobile-above-cart' : 'mobile-above-nav'
+          } lg:bottom-20 right-3 z-40 bg-[#013d35] text-white px-4 py-2.5 rounded-full shadow-2xl flex items-center gap-3 animate-slide-up`}
+        >
           <span className="text-xs font-bold">{toastMsg.text}</span>
           {toastMsg.actionLabel && (
             <button onClick={toastMsg.onAction} className="px-2.5 py-0.5 rounded-full bg-[#a6e75b] text-[#013d35] text-[11px] font-black cursor-pointer">
@@ -1282,7 +1290,7 @@ export default function Storefront({
 
       {/* Floating Cart Bar */}
       {totalCartItems > 0 && (
-        <div className="fixed bottom-16 lg:bottom-5 left-3 right-3 lg:left-auto lg:right-6 lg:w-96 z-30">
+        <div className="fixed mobile-above-nav lg:bottom-5 left-3 right-3 lg:left-auto lg:right-6 lg:w-96 z-40">
           <button
             onClick={() => openOverlay({ type: 'cart' })}
             className="w-full py-2.5 px-4 rounded-full bg-[#013d35] text-white shadow-2xl flex items-center justify-between cursor-pointer border border-[#a6e75b]/40 animate-slide-up"

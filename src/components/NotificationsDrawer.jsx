@@ -27,7 +27,7 @@ export default function NotificationsDrawer({
       <div className="fixed inset-0" onClick={onClose} />
       <div className="relative z-10 w-full max-w-md bg-white h-full flex flex-col shadow-2xl animate-slide-up">
         {/* Header */}
-        <div className="px-5 py-4 bg-[#013d35] text-white flex items-center justify-between">
+        <div className="px-5 pb-4 safe-pt-drawer bg-[#013d35] text-white flex items-center justify-between">
           <div className="flex items-center gap-2.5">
             <div className="w-9 h-9 rounded-xl bg-[#a6e75b] text-[#013d35] flex items-center justify-center">
               <Bell className="w-5 h-5" />

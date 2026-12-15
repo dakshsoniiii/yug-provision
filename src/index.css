@@ -5,7 +5,7 @@
     font-family: 'Plus Jakarta Sans', 'Noto Sans Devanagari', system-ui, -apple-system, sans-serif;
     background-color: #ffffff;
     color: #0b221e;
-    overflow-x: hidden;
+    overflow-x: clip;
     scroll-behavior: smooth;
     -webkit-tap-highlight-color: transparent;
   }
@@ -19,8 +19,35 @@
   scrollbar-width: none;
 }
 
+.safe-pt {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
 .safe-pb {
   padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.safe-pt-drawer {
+  padding-top: max(1rem, env(safe-area-inset-top, 0px));
+}
+
+.safe-pb-drawer {
+  padding-bottom: max(1rem, env(safe-area-inset-bottom, 0px));
+}
+
+@media (max-width: 1023px) {
+  .mobile-page-pb {
+    padding-bottom: calc(9rem + env(safe-area-inset-bottom, 0px));
+  }
+  .mobile-above-nav {
+    bottom: calc(4.25rem + env(safe-area-inset-bottom, 0px)) !important;
+  }
+  .mobile-above-cart {
+    bottom: calc(8.75rem + env(safe-area-inset-bottom, 0px)) !important;
+  }
+  .mobile-below-header {
+    top: calc(4.75rem + env(safe-area-inset-top, 0px)) !important;
+  }
 }
 
 /* ==================== KINETIC VIDEO-LIKE MOTION SYSTEM ==================== */

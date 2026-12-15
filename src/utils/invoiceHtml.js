@@ -367,10 +367,61 @@ export async function downloadInvoicePng(order, settings) {
   ctx.fillText(`Dhanyawad! Thank you for shopping with ${settings.store_name || 'Yug Provision'}, Jobat`, width / 2, height - 26);
 
   const dataUrl = canvas.toDataURL('image/png');
+  const fileName = `YugProvision-Invoice-${order.order_number}.png`;
+
+  // 1. Native Android WebView bridge -> save directly into Phone Downloads folder
+  if (typeof window !== 'undefined' && window.YugAndroidBridge?.saveBase64File) {
+    window.YugAndroidBridge.saveBase64File(dataUrl, fileName);
+    return { dataUrl, fileName, method: 'android-bridge' };
+  }
+
+  // Convert canvas to PNG Blob for iOS Share Sheet ("Save Image" / "Save to Files") & clean blob download
+  const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+  const ua = typeof navigator !== 'undefined' ? navigator.userAgent || '' : '';
+  const isIOS = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
+  if (blob && isIOS && typeof navigator !== 'undefined' && typeof File !== 'undefined') {
+    const file = new File([blob], fileName, { type: 'image/png' });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      try {
+        await navigator.share({
+          files: [file],
+          title: `Invoice #${order.order_number}`,
+          text: `${settings.store_name || 'Yug Provision'} Retail Bill`,
+        });
+        return { dataUrl, fileName, method: 'ios-share' };
+      } catch (err) {
+        // User cancelled or iOS disallowed -> caller will show saveable PNG preview
+        return { dataUrl, fileName, method: 'ios-preview', cancelled: err?.name === 'AbortError' };
+      }
+    }
+    return { dataUrl, fileName, method: 'ios-preview' };
+  }
+
+  // Standard Desktop / Android Chrome download
+  const href = blob ? URL.createObjectURL(blob) : dataUrl;
   const a = document.createElement('a');
-  a.href = dataUrl;
-  a.download = `YugProvision-Invoice-${order.order_number}.png`;
+  a.href = href;
+  a.download = fileName;
   document.body.appendChild(a);
   a.click();
   a.remove();
+  if (blob) setTimeout(() => URL.revokeObjectURL(href), 5000);
+  return { dataUrl, fileName, method: 'download' };
+}
+
+export async function shareInvoicePngDataUrl(dataUrl, order, settings) {
+  const fileName = `YugProvision-Invoice-${order.order_number}.png`;
+  const res = await fetch(dataUrl);
+  const blob = await res.blob();
+  const file = new File([blob], fileName, { type: 'image/png' });
+  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+    await navigator.share({
+      files: [file],
+      title: `Invoice #${order.order_number}`,
+      text: `${settings.store_name || 'Yug Provision'} Retail Bill`,
+    });
+    return true;
+  }
+  return false;
 }

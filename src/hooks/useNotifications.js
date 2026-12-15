@@ -211,8 +211,11 @@ export function useNotifications(userId, onRefreshStore) {
     }
   }, [supportsNative, isIOS, isStandalone, permission, viewerKey]);
 
-  // Register Service Worker, listen for push messages, and re-sync VAPID subscription if granted
+  // Register Service Worker, persist browser/PWA storage, listen for push messages, and re-sync VAPID subscription if granted
   useEffect(() => {
+    if (navigator.storage?.persist) {
+      navigator.storage.persist().catch(() => {});
+    }
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker
         .register('/sw.js')

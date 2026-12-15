@@ -1,11 +1,17 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
-import { X, Printer, Download } from 'lucide-react';
+import { X, Printer, Download, Share2, Loader2, CheckCircle2 } from 'lucide-react';
 import BrandLogo from './BrandLogo';
-import { buildStandaloneInvoiceHtml, downloadInvoicePng, fetchLogoDataUrl } from '../utils/invoiceHtml';
+import { buildStandaloneInvoiceHtml, downloadInvoicePng, fetchLogoDataUrl, shareInvoicePngDataUrl } from '../utils/invoiceHtml';
 
 export default function InvoiceModal({ open, onClose, order, settings }) {
   const [downloading, setDownloading] = useState(false);
+  const [pngPreview, setPngPreview] = useState(null);
+  const [sharing, setSharing] = useState(false);
+
+  useEffect(() => {
+    if (!open) setPngPreview(null);
+  }, [open]);
 
   if (!open || !order) return null;
 
@@ -20,9 +26,23 @@ export default function InvoiceModal({ open, onClose, order, settings }) {
   async function handleDownloadPng() {
     setDownloading(true);
     try {
-      await downloadInvoicePng(order, settings);
+      const result = await downloadInvoicePng(order, settings);
+      if (result?.dataUrl) {
+        setPngPreview(result);
+      }
     } finally {
       setDownloading(false);
+    }
+  }
+
+  async function handleShareAgain() {
+    if (!pngPreview?.dataUrl) return;
+    setSharing(true);
+    try {
+      await shareInvoicePngDataUrl(pngPreview.dataUrl, order, settings);
+    } catch (_) {
+    } finally {
+      setSharing(false);
     }
   }
 
@@ -58,9 +78,10 @@ export default function InvoiceModal({ open, onClose, order, settings }) {
             <button
               onClick={handleDownloadPng}
               disabled={downloading}
-              className="px-3.5 py-1.5 rounded-full bg-[#a6e75b] hover:bg-[#95db45] text-[#013d35] text-xs font-black flex items-center gap-1.5 cursor-pointer"
+              className="px-3.5 py-1.5 rounded-full bg-[#a6e75b] hover:bg-[#95db45] text-[#013d35] text-xs font-black flex items-center gap-1.5 cursor-pointer disabled:opacity-75"
             >
-              <Download className="w-3.5 h-3.5" /> {downloading ? 'Generating...' : 'Download Bill (PNG)'}
+              {downloading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
+              {downloading ? 'Preparing Bill...' : 'Save / Download Bill (PNG)'}
             </button>
             <button
               onClick={handlePrintPdf}
@@ -75,7 +96,44 @@ export default function InvoiceModal({ open, onClose, order, settings }) {
         </div>
 
         {/* Branded Invoice Sheet */}
-        <div className="overflow-y-auto p-4 sm:p-6 bg-[#f4f6f4]">
+        <div className="overflow-y-auto p-4 sm:p-6 bg-[#f4f6f4] space-y-4">
+          {pngPreview && (
+            <div className="p-4 rounded-2xl bg-[#e9f8d5] border-2 border-[#013d35] space-y-3 no-print">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs font-black text-[#013d35]">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
+                  <span>
+                    Bill PNG Ready! iPhone me niche image par <b>Long Press → Save to Photos</b> karein, ya <b>Save / Share</b> dabayein:
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  {typeof navigator !== 'undefined' && navigator.share && (
+                    <button
+                      type="button"
+                      disabled={sharing}
+                      onClick={handleShareAgain}
+                      className="px-3 py-1.5 rounded-full bg-[#013d35] text-[#a6e75b] text-xs font-black inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      {sharing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Share2 className="w-3.5 h-3.5" />}
+                      Save to Photos / Files
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setPngPreview(null)}
+                    className="px-2.5 py-1 rounded-full bg-white text-slate-700 text-xs font-bold cursor-pointer"
+                  >
+                    Hide
+                  </button>
+                </div>
+              </div>
+              <img
+                src={pngPreview.dataUrl}
+                alt={`Invoice ${order.order_number}`}
+                className="w-full max-h-72 object-contain rounded-xl border border-[#013d35]/20 bg-white shadow-sm"
+              />
+            </div>
+          )}
           <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-sm">
             <div className="bg-[#013d35] text-white p-5 sm:p-6 flex flex-wrap items-center justify-between gap-4">
               <div className="space-y-1.5">

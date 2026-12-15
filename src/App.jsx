@@ -30,14 +30,25 @@ function mergeCartLists(accountCart, guestCart) {
   return Array.from(map.values());
 }
 
+function readStoreCache() {
+  try {
+    const raw = localStorage.getItem('yug_store_cache');
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed && Array.isArray(parsed.products) && parsed.products.length > 0) return parsed;
+  } catch {}
+  return null;
+}
+
 export default function App() {
+  const cachedInit = useRef(readStoreCache()).current;
   const [view, setView] = useState(() => (isPrivateAdminRoute() ? 'admin' : 'store'));
-  const [loading, setLoading] = useState(true);
-  const [settings, setSettings] = useState({});
-  const [categories, setCategories] = useState([]);
-  const [areas, setAreas] = useState([]);
-  const [coupons, setCoupons] = useState([]);
-  const [products, setProducts] = useState([]);
+  const [loading, setLoading] = useState(!cachedInit);
+  const [settings, setSettings] = useState(() => cachedInit?.settings || {});
+  const [categories, setCategories] = useState(() => cachedInit?.categories || []);
+  const [areas, setAreas] = useState(() => cachedInit?.areas || []);
+  const [coupons, setCoupons] = useState(() => cachedInit?.coupons || []);
+  const [products, setProducts] = useState(() => cachedInit?.products || []);
   const [userBundle, setUserBundle] = useState(null);
 
   const [cart, setCart] = useState(() => {
@@ -110,17 +121,18 @@ export default function App() {
   }, []);
 
   const loadStoreData = useCallback(async () => {
+    // Load user session in parallel so it never blocks storefront display
+    loadUserSession();
     try {
-      const [boot, prods] = await Promise.all([
-        apiFetch('/store/bootstrap'),
-        apiFetch('/products'),
-      ]);
-      setSettings(boot.settings);
-      setCategories(boot.categories);
-      setAreas(boot.areas);
-      setCoupons(boot.coupons);
-      setProducts(prods);
-      await loadUserSession();
+      const init = await apiFetch('/store/init');
+      setSettings(init.settings || {});
+      setCategories(init.categories || []);
+      setAreas(init.areas || []);
+      setCoupons(init.coupons || []);
+      setProducts(init.products || []);
+      try {
+        localStorage.setItem('yug_store_cache', JSON.stringify(init));
+      } catch {}
     } catch (err) {
       console.error('Failed to load store data:', err);
     } finally {

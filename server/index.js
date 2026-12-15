@@ -3,6 +3,7 @@ try {
 } catch (_) {}
 
 const express = require('express');
+const compression = require('compression');
 const cors = require('cors');
 const multer = require('multer');
 const path = require('path');
@@ -91,6 +92,14 @@ function uploadBufferToCloudinary(buffer, originalName) {
 }
 
 app.use(cors());
+app.use(
+  compression({
+    filter: (req, res) => {
+      if (req.path.includes('/notifications/stream')) return false;
+      return compression.filter(req, res);
+    },
+  })
+);
 app.use(express.json({ limit: '25mb' }));
 if (fs.existsSync(uploadsDir)) {
   app.use('/uploads', express.static(uploadsDir));
@@ -411,20 +420,47 @@ app.delete(
   })
 );
 
-// ==================== PUBLIC STORE ENDPOINTS ====================
+// ==================== PUBLIC STORE ENDPOINTS & FAST RAM CACHE ====================
+
+const STORE_CACHE_TTL_MS = 20_000;
+let storeInitCache = { data: null, expiresAt: 0 };
+
+function invalidateStoreCache() {
+  storeInitCache = { data: null, expiresAt: 0 };
+}
+
+async function getStoreInitPayload() {
+  const now = Date.now();
+  if (storeInitCache.data && now < storeInitCache.expiresAt) {
+    return storeInitCache.data;
+  }
+  const [settings, categories, areas, coupons, products] = await Promise.all([
+    getAllSettings(),
+    dbAll('SELECT * FROM categories ORDER BY sort_order ASC, id ASC'),
+    dbAll('SELECT * FROM delivery_areas WHERE is_active = 1 ORDER BY id ASC'),
+    dbAll('SELECT * FROM coupons WHERE is_active = 1 ORDER BY id ASC'),
+    dbAll('SELECT * FROM products WHERE is_active = 1 ORDER BY is_featured DESC, id DESC'),
+  ]);
+  const { admin_pin, ...publicSettings } = settings;
+  const payload = { settings: publicSettings, categories, areas, coupons, products };
+  storeInitCache = { data: payload, expiresAt: now + STORE_CACHE_TTL_MS };
+  return payload;
+}
+
+// Single fast combined storefront endpoint (settings + categories + areas + coupons + products)
+app.get(
+  '/api/store/init',
+  asyncHandler(async (_req, res) => {
+    res.json(await getStoreInitPayload());
+  })
+);
 
 // Get full bootstrap data for storefront (settings, categories, areas, coupons)
 app.get(
   '/api/store/bootstrap',
   asyncHandler(async (_req, res) => {
-    const [settings, categories, areas, coupons] = await Promise.all([
-      getAllSettings(),
-      dbAll('SELECT * FROM categories ORDER BY sort_order ASC, id ASC'),
-      dbAll('SELECT * FROM delivery_areas WHERE is_active = 1 ORDER BY id ASC'),
-      dbAll('SELECT * FROM coupons WHERE is_active = 1 ORDER BY id ASC'),
-    ]);
-    const { admin_pin, ...publicSettings } = settings;
-    res.json({ settings: publicSettings, categories, areas, coupons });
+    const { settings, categories, areas, coupons } = await getStoreInitPayload();
+    res.json({ settings, categories, areas, coupons });
   })
 );
 
@@ -433,6 +469,11 @@ app.get(
   '/api/products',
   asyncHandler(async (req, res) => {
     const { category, search, featured, includeInactive } = req.query;
+    if (!includeInactive && (!category || category === 'all') && !search && featured !== '1') {
+      const { products } = await getStoreInitPayload();
+      return res.json(products);
+    }
+
     let sql = 'SELECT * FROM products WHERE 1=1';
     const params = [];
 
@@ -964,6 +1005,7 @@ app.post(
       }
       return newOrderId;
     });
+    if (!isParchhi) invalidateStoreCache();
 
     const createdOrder = await dbGet('SELECT * FROM orders WHERE id = ?', orderId);
     const createdItems = await dbAll('SELECT * FROM order_items WHERE order_id = ?', orderId);
@@ -1153,6 +1195,7 @@ app.post(
       finalVariants
     );
     const created = await dbGet('SELECT * FROM products WHERE id = ?', info.lastInsertRowid);
+    invalidateStoreCache();
     res.status(201).json(created);
   })
 );
@@ -1211,6 +1254,7 @@ app.post(
       return ids;
     });
 
+    invalidateStoreCache();
     res.status(201).json({ inserted: created.length, ids: created });
   })
 );
@@ -1221,6 +1265,7 @@ app.post(
   requireAdmin,
   asyncHandler(async (_req, res) => {
     const inserted = await seedDatabase(true);
+    invalidateStoreCache();
     res.json({ inserted });
   })
 );
@@ -1250,6 +1295,7 @@ app.patch(
     values.push(id);
 
     await dbRun(`UPDATE products SET ${updates.join(', ')} WHERE id = ?`, ...values);
+    invalidateStoreCache();
     const updated = await dbGet('SELECT * FROM products WHERE id = ?', id);
     res.json(updated);
   })
@@ -1261,6 +1307,7 @@ app.delete(
   requireAdmin,
   asyncHandler(async (req, res) => {
     await dbRun('DELETE FROM products WHERE id = ?', req.params.id);
+    invalidateStoreCache();
     res.json({ ok: true });
   })
 );
@@ -1279,6 +1326,7 @@ app.post(
       }
       return count;
     });
+    invalidateStoreCache();
     res.json({ deleted });
   })
 );
@@ -1459,6 +1507,7 @@ app.post(
       icon || '🛒',
       color || '#ecfdf5'
     );
+    invalidateStoreCache();
     res.status(201).json(await dbGet('SELECT * FROM categories WHERE id = ?', info.lastInsertRowid));
   })
 );
@@ -1480,6 +1529,7 @@ app.put(
         await setSetting(key, req.body[key]);
       }
     }
+    invalidateStoreCache();
     const { admin_pin, ...publicSettings } = await getAllSettings();
     res.json(publicSettings);
   })
@@ -1534,6 +1584,7 @@ app.post(
     if (action === 'restock_low') {
       const target = parseInt(stock_value || '50', 10);
       const info = await dbRun('UPDATE products SET stock = ? WHERE stock <= 10', target);
+      invalidateStoreCache();
       return res.json({ updated: info.changes });
     }
     if (action === 'price_percent' && percent) {
@@ -1546,6 +1597,7 @@ app.post(
         category_slug && category_slug !== 'all'
           ? await dbRun(sql, mult, mult, category_slug)
           : await dbRun(sql, mult, mult);
+      invalidateStoreCache();
       return res.json({ updated: info.changes });
     }
     if (action === 'price_flat' && flat) {
@@ -1558,6 +1610,7 @@ app.post(
         category_slug && category_slug !== 'all'
           ? await dbRun(sql, delta, category_slug)
           : await dbRun(sql, delta);
+      invalidateStoreCache();
       return res.json({ updated: info.changes });
     }
     res.status(400).json({ error: 'Invalid bulk adjust action' });
@@ -1641,6 +1694,7 @@ app.post(
       Number(fee) || 0,
       Number(min_order) || 99
     );
+    invalidateStoreCache();
     res.status(201).json(await dbGet('SELECT * FROM delivery_areas WHERE id = ?', info.lastInsertRowid));
   })
 );
@@ -1650,6 +1704,7 @@ app.delete(
   requireAdmin,
   asyncHandler(async (req, res) => {
     await dbRun('DELETE FROM delivery_areas WHERE id = ?', req.params.id);
+    invalidateStoreCache();
     res.json({ ok: true });
   })
 );
@@ -1670,6 +1725,7 @@ app.post(
       Number(max_discount) || 200,
       description || ''
     );
+    invalidateStoreCache();
     res.status(201).json(await dbGet('SELECT * FROM coupons WHERE id = ?', info.lastInsertRowid));
   })
 );
@@ -1679,6 +1735,7 @@ app.delete(
   requireAdmin,
   asyncHandler(async (req, res) => {
     await dbRun('DELETE FROM coupons WHERE id = ?', req.params.id);
+    invalidateStoreCache();
     res.json({ ok: true });
   })
 );
@@ -1711,11 +1768,35 @@ app.get(
   })
 );
 
-// Serve built Vite frontend in production
+// Serve built Vite frontend in production with aggressive immutable caching for hashed assets
 const distPath = path.join(__dirname, '..', 'dist');
 if (fs.existsSync(distPath)) {
-  app.use(express.static(distPath));
+  app.use(
+    '/assets',
+    express.static(path.join(distPath, 'assets'), {
+      maxAge: '365d',
+      immutable: true,
+    })
+  );
+  app.use(
+    '/images',
+    express.static(path.join(distPath, 'images'), {
+      maxAge: '1d',
+    })
+  );
+  app.use(
+    express.static(distPath, {
+      setHeaders: (res, filePath) => {
+        if (filePath.endsWith('index.html') || filePath.endsWith('sw.js') || filePath.endsWith('manifest.json')) {
+          res.setHeader('Cache-Control', 'no-cache');
+        } else if (filePath.endsWith('.png') || filePath.endsWith('.jpg') || filePath.endsWith('.svg')) {
+          res.setHeader('Cache-Control', 'public, max-age=86400');
+        }
+      },
+    })
+  );
   app.get('*', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-cache');
     res.sendFile(path.join(distPath, 'index.html'));
   });
 }
@@ -1729,6 +1810,7 @@ app.use((err, _req, res, _next) => {
 async function startServer() {
   await initDatabase();
   await seedDatabase(false);
+  await getStoreInitPayload().catch(() => {});
   app.listen(PORT, () => {
     console.log(
       `Yug Provision server running at http://localhost:${PORT} [DB: ${

@@ -128,14 +128,14 @@ function buildAutoVariants(p) {
   const u = String(p.unit || '').trim().toLowerCase();
   const mrp = Number(p.mrp) || Number(p.price);
   const price = Number(p.price);
-  const scale = (mult, disc = 1) => ({
+  const scale = (mult) => ({
     mrp: Math.max(1, Math.round(mrp * mult)),
-    price: Math.max(1, Math.round(price * mult * disc)),
+    price: Math.max(1, Math.round(price * mult)),
   });
 
   if (u === '5 kg') {
-    const v1 = scale(0.22);
-    const v10 = scale(2, 0.96);
+    const v1 = scale(0.2);
+    const v10 = scale(2);
     return [
       { label: '1 kg', ...v1 },
       { label: '5 kg', mrp, price },
@@ -143,8 +143,8 @@ function buildAutoVariants(p) {
     ];
   }
   if (u === '10 kg') {
-    const v5 = scale(0.53);
-    const v25 = scale(2.5, 0.95);
+    const v5 = scale(0.5);
+    const v25 = scale(2.5);
     return [
       { label: '5 kg', ...v5 },
       { label: '10 kg', mrp, price },
@@ -152,9 +152,9 @@ function buildAutoVariants(p) {
     ];
   }
   if (u === '1 kg') {
-    const v500 = scale(0.53);
-    const v2 = scale(2, 0.96);
-    const v5 = scale(5, 0.93);
+    const v500 = scale(0.5);
+    const v2 = scale(2);
+    const v5 = scale(5);
     return [
       { label: '500 g', ...v500 },
       { label: '1 kg', mrp, price },
@@ -163,8 +163,8 @@ function buildAutoVariants(p) {
     ];
   }
   if (u === '500 g') {
-    const v250 = scale(0.54);
-    const v1k = scale(2, 0.95);
+    const v250 = scale(0.5);
+    const v1k = scale(2);
     return [
       { label: '250 g', ...v250 },
       { label: '500 g', mrp, price },
@@ -172,8 +172,8 @@ function buildAutoVariants(p) {
     ];
   }
   if (u === '250 g') {
-    const v100 = scale(0.45);
-    const v500 = scale(2, 0.95);
+    const v100 = scale(0.4);
+    const v500 = scale(2);
     return [
       { label: '100 g', ...v100 },
       { label: '250 g', mrp, price },
@@ -184,29 +184,29 @@ function buildAutoVariants(p) {
     const mult = u === '100 g' ? 2 : 2.5;
     return [
       { label: p.unit, mrp, price },
-      { label: u === '100 g' ? '200 g' : '500 g', ...scale(mult, 0.96) },
-      { label: u === '100 g' ? '500 g' : '1 kg', ...scale(5, 0.92) },
+      { label: u === '100 g' ? '200 g' : '500 g', ...scale(mult) },
+      { label: u === '100 g' ? '500 g' : '1 kg', ...scale(5) },
     ];
   }
   if (u === '1 l') {
     return [
-      { label: '500 ml', ...scale(0.54) },
+      { label: '500 ml', ...scale(0.5) },
       { label: '1 L', mrp, price },
-      { label: '2 L', ...scale(2, 0.96) },
-      { label: '5 L Tin', ...scale(5, 0.93) },
+      { label: '2 L', ...scale(2) },
+      { label: '5 L Tin', ...scale(5) },
     ];
   }
   if (u === '500 ml') {
     return [
-      { label: '250 ml', ...scale(0.55) },
+      { label: '250 ml', ...scale(0.5) },
       { label: '500 ml', mrp, price },
-      { label: '1 L', ...scale(2, 0.95) },
+      { label: '1 L', ...scale(2) },
     ];
   }
   return [
     { label: p.unit || '1 Pack', mrp, price },
-    { label: `2 × ${p.unit}`, ...scale(2, 0.96) },
-    { label: `4 × ${p.unit} (Saver)`, ...scale(4, 0.92) },
+    { label: `2 × ${p.unit}`, ...scale(2) },
+    { label: `4 × ${p.unit}`, ...scale(4) },
   ];
 }
 
@@ -320,17 +320,38 @@ async function seedDatabase(forceProducts = false) {
     }
   });
 
-  // Backfill variants & SEO descriptions for any existing products missing them
-  const existingProds = await dbAll(
-    "SELECT * FROM products WHERE variants_json IS NULL OR variants_json = '' OR variants_json = '[]' OR description = ''"
-  );
-  if (existingProds.length > 0) {
+  // Backfill or repair stale variants (e.g., old auto-discounted Saver packs or edited prices) & SEO descriptions
+  const allProds = await dbAll('SELECT * FROM products');
+  const toRepair = [];
+  for (const ep of allProds) {
+    let needsVariantSync = !ep.variants_json || ep.variants_json === '[]';
+    if (!needsVariantSync) {
+      try {
+        const parsed = JSON.parse(ep.variants_json);
+        const unitMatch = Array.isArray(parsed)
+          ? parsed.find((v) => String(v.label || '').toLowerCase() === String(ep.unit || '').toLowerCase())
+          : null;
+        const hasOldAutoDiscount = Array.isArray(parsed) && parsed.some((v) => String(v.label || '').includes('(Saver)'));
+        if (hasOldAutoDiscount || (unitMatch && (Number(unitMatch.price) !== Number(ep.price) || Number(unitMatch.mrp) !== Number(ep.mrp)))) {
+          needsVariantSync = true;
+        }
+      } catch (_) {
+        needsVariantSync = true;
+      }
+    }
+    const needsDesc = !ep.description;
+    if (needsVariantSync || needsDesc) {
+      toRepair.push({
+        id: ep.id,
+        vars: needsVariantSync ? JSON.stringify(buildAutoVariants(ep)) : ep.variants_json,
+        desc: ep.description || buildSeoDescription(ep),
+      });
+    }
+  }
+  if (toRepair.length > 0) {
     await withTransaction(async (tx) => {
-      for (const ep of existingProds) {
-        const vars =
-          ep.variants_json && ep.variants_json !== '[]' ? ep.variants_json : JSON.stringify(buildAutoVariants(ep));
-        const desc = ep.description || buildSeoDescription(ep);
-        await tx.run('UPDATE products SET variants_json = ?, description = ? WHERE id = ?', vars, desc, ep.id);
+      for (const r of toRepair) {
+        await tx.run('UPDATE products SET variants_json = ?, description = ? WHERE id = ?', r.vars, r.desc, r.id);
       }
     });
   }

@@ -1519,6 +1519,21 @@ app.patch(
     }
     if (updates.length === 0) return res.json(existing);
 
+    // Keep pack variants synced whenever Price, MRP, or Unit is edited without explicit variants_json
+    if (
+      req.body.variants_json === undefined &&
+      (req.body.price !== undefined || req.body.mrp !== undefined || req.body.unit !== undefined)
+    ) {
+      const merged = {
+        ...existing,
+        price: req.body.price !== undefined ? Number(req.body.price) : existing.price,
+        mrp: req.body.mrp !== undefined ? Number(req.body.mrp) : existing.mrp,
+        unit: req.body.unit !== undefined ? req.body.unit : existing.unit,
+      };
+      updates.push('variants_json = ?');
+      values.push(JSON.stringify(buildAutoVariants(merged)));
+    }
+
     updates.push("updated_at = datetime('now', '+5 hours', '+30 minutes')");
     values.push(id);
 
@@ -1838,6 +1853,18 @@ app.post(
         category_slug && category_slug !== 'all'
           ? await dbRun(sql, mult, mult, category_slug)
           : await dbRun(sql, mult, mult);
+      const affected =
+        category_slug && category_slug !== 'all'
+          ? await dbAll('SELECT * FROM products WHERE category_slug = ?', category_slug)
+          : await dbAll('SELECT * FROM products');
+      if (affected.length > 0) {
+        await dbBatch(
+          affected.map((p) => ({
+            sql: 'UPDATE products SET variants_json = ? WHERE id = ?',
+            args: [JSON.stringify(buildAutoVariants(p)), p.id],
+          }))
+        );
+      }
       invalidateStoreCache();
       return res.json({ updated: info.changes });
     }
@@ -1851,6 +1878,18 @@ app.post(
         category_slug && category_slug !== 'all'
           ? await dbRun(sql, delta, category_slug)
           : await dbRun(sql, delta);
+      const affected =
+        category_slug && category_slug !== 'all'
+          ? await dbAll('SELECT * FROM products WHERE category_slug = ?', category_slug)
+          : await dbAll('SELECT * FROM products');
+      if (affected.length > 0) {
+        await dbBatch(
+          affected.map((p) => ({
+            sql: 'UPDATE products SET variants_json = ? WHERE id = ?',
+            args: [JSON.stringify(buildAutoVariants(p)), p.id],
+          }))
+        );
+      }
       invalidateStoreCache();
       return res.json({ updated: info.changes });
     }

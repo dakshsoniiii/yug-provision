@@ -78,12 +78,14 @@ export default function Storefront({
   areas,
   coupons,
   cart,
+  favorites,
   userBundle,
   onAuthBundle,
   onLogout,
   onAddToCart,
   onUpdateQty,
   onClearCart,
+  onToggleFavorite,
   onRefreshData,
 }) {
   const {
@@ -143,18 +145,6 @@ export default function Storefront({
     ? userOrders.find((o) => Number(o.id) === Number(invoiceOverlay.orderId || invoiceOverlay.order?.id)) || invoiceOverlay.order
     : null;
 
-  const [favorites, setFavorites] = useState(() => {
-    try {
-      return JSON.parse(localStorage.getItem('yug_favorites') || '[]');
-    } catch {
-      return [];
-    }
-  });
-
-  useEffect(() => {
-    localStorage.setItem('yug_favorites', JSON.stringify(favorites));
-  }, [favorites]);
-
   useEffect(() => {
     const h = setInterval(() => setHintIdx((i) => (i + 1) % SEARCH_HINTS.length), 3000);
     return () => clearInterval(h);
@@ -191,6 +181,8 @@ export default function Storefront({
     markRead,
     markAllRead,
     permission: pushPermission,
+    autoPromptMode,
+    dismissAutoPrompt,
     requestPushPermission,
   } = useNotifications(user?.id, onRefreshData);
 
@@ -284,10 +276,9 @@ export default function Storefront({
 
   function toggleFavorite(product, e) {
     if (e) e.stopPropagation();
-    const exists = favorites.includes(product.id);
-    setFavorites((prev) => (exists ? prev.filter((x) => x !== product.id) : [...prev, product.id]));
+    const added = onToggleFavorite(product.id);
     showToast(
-      exists ? `Removed ${product.name} from Wishlist` : `❤️ Saved ${product.name} to Wishlist`,
+      added ? `❤️ Saved ${product.name} to Wishlist` : `Removed ${product.name} from Wishlist`,
       'View Wishlist',
       () => navigateTab('reorder')
     );
@@ -1192,6 +1183,58 @@ export default function Storefront({
         onOpenTrack={() => openOverlay({ type: 'track', initialQuery: lastOrderNumber })}
       />
 
+      {/* Store Closed Banner when Admin toggles Store Status */}
+      {settings.store_open === '0' && (
+        <div className="bg-amber-100 border-b border-amber-300 text-amber-950 text-xs font-extrabold text-center py-2 px-4">
+          🕒 Store is currently closed ({settings.open_hours || 'Daily'}). You can still add items or send a Kirana Parchhi for the next opening slot!
+        </div>
+      )}
+
+      {/* Auto Notification Permission / iPhone Safari Setup Prompt on Load */}
+      {autoPromptMode && !livePopup && (
+        <div className="fixed bottom-20 lg:bottom-6 left-3 right-3 sm:left-auto sm:right-5 sm:w-[400px] z-50 bg-[#013d35] text-white rounded-3xl shadow-2xl border-2 border-[#a6e75b] p-4 animate-slide-up">
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex items-center gap-2.5">
+              <div className="w-9 h-9 rounded-2xl bg-[#a6e75b] text-[#013d35] flex items-center justify-center shrink-0">
+                <Bell className="w-5 h-5" />
+              </div>
+              <div>
+                <h4 className="font-black text-sm text-[#a6e75b]">
+                  {autoPromptMode === 'ios-guide'
+                    ? 'iPhone Alerts Setup (Safari)'
+                    : 'Allow Order & Offer Notifications'}
+                </h4>
+                <p className="text-[11px] text-emerald-100/90 leading-snug mt-0.5">
+                  {autoPromptMode === 'ios-guide'
+                    ? 'Safari me niche Share (⬆️) → "Add to Home Screen" karein for lock-screen alerts! Live popup & sound abhi activate karein:'
+                    : 'Get instant alerts for Parchhi bills, order packing, delivery & Jobat deals.'}
+                </p>
+              </div>
+            </div>
+            <button onClick={dismissAutoPrompt} className="p-1 text-emerald-200 hover:text-white cursor-pointer" aria-label="Dismiss notification prompt">
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          <div className="flex items-center justify-end gap-2 mt-3">
+            <button
+              onClick={dismissAutoPrompt}
+              className="px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-[11px] font-bold cursor-pointer"
+            >
+              Later
+            </button>
+            <button
+              onClick={async () => {
+                await requestPushPermission();
+                dismissAutoPrompt();
+              }}
+              className="px-4 py-1.5 rounded-full bg-[#a6e75b] hover:bg-[#96db47] text-[#013d35] text-xs font-black cursor-pointer"
+            >
+              {autoPromptMode === 'ios-guide' ? '🔊 Enable Live Alerts' : '🔔 Allow Notifications'}
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Live Incoming Real-Time Notification Card Toast */}
       {livePopup && (
         <div className="fixed top-20 right-3 left-3 sm:left-auto sm:w-96 z-50 bg-white rounded-3xl shadow-2xl border-2 border-[#013d35] overflow-hidden animate-slide-up">
@@ -1513,7 +1556,7 @@ export default function Storefront({
         areas={areas}
         reason={authReason}
         onAuthSuccess={(bundle) => {
-          onAuthBundle(bundle);
+          onAuthBundle(bundle, { mergeGuest: true });
           if (pendingAction === 'checkout') replaceTopOverlay({ type: 'checkout' });
           else if (pendingAction === 'parchhi') replaceTopOverlay({ type: 'parchhi' });
           else closeOverlay('auth');

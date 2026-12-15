@@ -11,24 +11,27 @@ import {
 } from 'lucide-react';
 import BrandLogo from './BrandLogo';
 
-const FAQS = [
-  {
-    q: 'How fast does Yug Provision deliver in Jobat?',
-    a: 'Express orders in Main Market, Jawahar Marg, Gandhi Chowk, Bus Stand, Old Jobat, Mandi Area, and Mission Compound are delivered within 15–30 minutes during store hours (7:30 AM – 10:00 PM).',
-  },
-  {
-    q: 'Can I buy multiple weight packs like 500g, 1kg, 5kg, or 10kg?',
-    a: 'Yes! Every staple product card lets you switch pack sizes (e.g. 500g, 1kg, 5kg, 10kg, 1L, 5L Tin) directly on the card before adding to your cart.',
-  },
-  {
-    q: 'How does Kirana Parchhi / Handwritten List Order work?',
-    a: 'Tap "Parchhi" in the menu, type your monthly list or upload a photo of your handwritten slip. Yug Provision packs everything and confirms the exact wholesale bill before delivery.',
-  },
-  {
-    q: 'Is Monthly Khata and UPI payment available?',
-    a: 'Yes! Choose Cash on Delivery (COD), Pay via UPI (GPay / PhonePe / Paytm), or Monthly Khata for registered Jobat families.',
-  },
-];
+function buildFaqs(settings) {
+  const hours = settings?.open_hours || '7:30 AM – 10:00 PM (Daily)';
+  return [
+    {
+      q: 'How fast does Yug Provision deliver in Jobat?',
+      a: `Express orders in Main Market, Jawahar Marg, Gandhi Chowk, Bus Stand, Old Jobat, Mandi Area, and Mission Compound are delivered within 15–30 minutes during store hours (${hours}).`,
+    },
+    {
+      q: 'Can I buy multiple weight packs like 500g, 1kg, 5kg, or 10kg?',
+      a: 'Yes! Every staple product card lets you switch pack sizes (e.g. 500g, 1kg, 5kg, 10kg, 1L, 5L Tin) directly on the card before adding to your cart.',
+    },
+    {
+      q: 'How does Kirana Parchhi / Handwritten List Order work?',
+      a: 'Tap "Parchhi" in the menu, type your monthly list or upload a photo of your handwritten slip. Yug Provision packs everything and confirms the exact wholesale bill before delivery.',
+    },
+    {
+      q: 'Is Monthly Khata and UPI payment available?',
+      a: 'Yes! Choose Cash on Delivery (COD), Pay via UPI (GPay / PhonePe / Paytm), or Monthly Khata for registered Jobat families.',
+    },
+  ];
+}
 
 export default function GlobalFooter({
   settings,
@@ -41,6 +44,7 @@ export default function GlobalFooter({
   onOpenTrack,
 }) {
   const [openFaq, setOpenFaq] = useState(0);
+  const faqs = buildFaqs(settings);
 
   return (
     <div className="mt-10">
@@ -88,7 +92,7 @@ export default function GlobalFooter({
           <div className="lg:col-span-6 space-y-3">
             <h3 className="font-black text-lg text-[#0b221e]">Frequently Asked Questions — Jobat Grocery Delivery</h3>
             <div className="space-y-2">
-              {FAQS.map((f, idx) => (
+              {faqs.map((f, idx) => (
                 <div key={f.q} className="bg-white rounded-2xl border border-[#eaedeb] overflow-hidden">
                   <button
                     onClick={() => setOpenFaq(openFaq === idx ? -1 : idx)}

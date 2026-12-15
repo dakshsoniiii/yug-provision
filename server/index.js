@@ -164,16 +164,39 @@ async function attachOrderItems(orders) {
   return orders.map((o, idx) => ({ ...o, items: itemsList[idx] }));
 }
 
+function safeJsonArray(raw) {
+  try {
+    const parsed = JSON.parse(raw || '[]');
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
 async function getUserBundle(userId) {
-  const [user, addresses, orders] = await Promise.all([
-    dbGet('SELECT id, name, phone, email, avatar_url, created_at FROM users WHERE id = ?', userId),
+  const [userRow, addresses, orders] = await Promise.all([
+    dbGet('SELECT id, name, phone, email, avatar_url, cart_json, wishlist_json, created_at FROM users WHERE id = ?', userId),
     dbAll('SELECT * FROM user_addresses WHERE user_id = ? ORDER BY is_default DESC, id DESC', userId),
     dbAll('SELECT * FROM orders WHERE user_id = ? ORDER BY id DESC LIMIT 30', userId),
   ]);
+  const cart = safeJsonArray(userRow?.cart_json);
+  const wishlist = safeJsonArray(userRow?.wishlist_json).map((x) => Number(x)).filter((x) => Number.isFinite(x) && x > 0);
+  const user = userRow
+    ? {
+        id: userRow.id,
+        name: userRow.name,
+        phone: userRow.phone,
+        email: userRow.email,
+        avatar_url: userRow.avatar_url,
+        created_at: userRow.created_at,
+      }
+    : null;
   return {
     user,
     addresses,
     orders: await attachOrderItems(orders),
+    cart,
+    wishlist,
   };
 }
 
@@ -181,7 +204,7 @@ async function getUserBundle(userId) {
 app.post(
   '/api/auth/register',
   asyncHandler(async (req, res) => {
-    const { name, phone, email, password, area, address, landmark } = req.body;
+    const { name, phone, email, password, area, address, landmark, cart, wishlist } = req.body;
     const cleanPhone = String(phone || '').replace(/\D/g, '').slice(-10);
     if (!name || !name.trim()) return res.status(400).json({ error: 'Full name is required' });
     if (!/^[6-9]\d{9}$/.test(cleanPhone)) return res.status(400).json({ error: 'Enter a valid 10-digit mobile number' });
@@ -192,15 +215,22 @@ app.post(
       return res.status(409).json({ error: 'Account already exists with this mobile number. Please sign in.' });
     }
 
+    const initCart = Array.isArray(cart) ? JSON.stringify(cart) : '[]';
+    const initWishlist = Array.isArray(wishlist)
+      ? JSON.stringify([...new Set(wishlist.map(Number).filter((n) => Number.isFinite(n) && n > 0))])
+      : '[]';
+
     const token = crypto.randomBytes(24).toString('hex');
     const userId = await withTransaction(async (tx) => {
       const info = await tx.run(
-        `INSERT INTO users (name, phone, email, password_hash, avatar_url)
-         VALUES (?, ?, ?, ?, '')`,
+        `INSERT INTO users (name, phone, email, password_hash, avatar_url, cart_json, wishlist_json)
+         VALUES (?, ?, ?, ?, '', ?, ?)`,
         name.trim(),
         cleanPhone,
         (email || '').trim(),
-        hashPassword(password)
+        hashPassword(password),
+        initCart,
+        initWishlist
       );
       const newUserId = info.lastInsertRowid;
 
@@ -252,6 +282,42 @@ app.post(
     const token = getAuthToken(req);
     if (token) await dbRun('DELETE FROM user_sessions WHERE token = ?', token);
     res.json({ ok: true });
+  })
+);
+
+// Sync customer account Cart across devices
+app.put(
+  '/api/auth/cart',
+  requireUser,
+  asyncHandler(async (req, res) => {
+    const incoming = Array.isArray(req.body?.cart) ? req.body.cart : [];
+    const cleanCart = incoming.slice(0, 100).map((it) => ({
+      id: Number(it.id),
+      name: String(it.name || ''),
+      name_hi: String(it.name_hi || ''),
+      category_slug: String(it.category_slug || ''),
+      unit: String(it.unit || ''),
+      price: Number(it.price || 0),
+      mrp: Number(it.mrp || it.price || 0),
+      stock: Number(it.stock ?? 50),
+      image_url: String(it.image_url || ''),
+      cartKey: String(it.cartKey || `${it.id}:${it.unit || ''}`),
+      qty: Math.max(1, parseInt(it.qty, 10) || 1),
+    })).filter((it) => Number.isFinite(it.id) && it.id > 0);
+    await dbRun('UPDATE users SET cart_json = ? WHERE id = ?', JSON.stringify(cleanCart), req.user.id);
+    res.json({ cart: cleanCart });
+  })
+);
+
+// Sync customer account Wishlist across devices
+app.put(
+  '/api/auth/wishlist',
+  requireUser,
+  asyncHandler(async (req, res) => {
+    const incoming = Array.isArray(req.body?.wishlist) ? req.body.wishlist : [];
+    const cleanWishlist = [...new Set(incoming.map((x) => Number(x)).filter((n) => Number.isFinite(n) && n > 0))];
+    await dbRun('UPDATE users SET wishlist_json = ? WHERE id = ?', JSON.stringify(cleanWishlist), req.user.id);
+    res.json({ wishlist: cleanWishlist });
   })
 );
 
@@ -892,6 +958,9 @@ app.post(
           vi.image_url
         );
         await tx.run('UPDATE products SET stock = MAX(0, stock - ?) WHERE id = ?', vi.qty, vi.product_id);
+      }
+      if (!isParchhi) {
+        await tx.run("UPDATE users SET cart_json = '[]' WHERE id = ?", req.user.id);
       }
       return newOrderId;
     });

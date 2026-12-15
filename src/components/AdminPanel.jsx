@@ -937,6 +937,26 @@ export default function AdminPanel({ settings, categories, areas, coupons, onBac
                   <label className="font-bold text-slate-700 block mb-1">Free Delivery Above ₹</label>
                   <input type="number" value={settingsForm.free_delivery_above || ''} onChange={(e) => setSettingsForm({ ...settingsForm, free_delivery_above: e.target.value })} className="w-full px-3 py-2 border border-slate-200 rounded-xl" />
                 </div>
+                <div>
+                  <label className="font-bold text-slate-700 block mb-1">Store Timings (Open–Close)</label>
+                  <input
+                    value={settingsForm.open_hours || ''}
+                    onChange={(e) => setSettingsForm({ ...settingsForm, open_hours: e.target.value })}
+                    placeholder="e.g. 7:30 AM – 10:00 PM (Daily)"
+                    className="w-full px-3 py-2 border border-slate-200 rounded-xl"
+                  />
+                </div>
+                <div>
+                  <label className="font-bold text-slate-700 block mb-1">Store Open Status</label>
+                  <select
+                    value={settingsForm.store_open ?? '1'}
+                    onChange={(e) => setSettingsForm({ ...settingsForm, store_open: e.target.value })}
+                    className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-white font-semibold"
+                  >
+                    <option value="1">Open Now (Accepting Orders)</option>
+                    <option value="0">Temporarily Closed</option>
+                  </select>
+                </div>
               </div>
               <div className="text-xs">
                 <label className="font-bold text-slate-700 block mb-1">Shop Address</label>
@@ -1025,8 +1045,20 @@ export default function AdminPanel({ settings, categories, areas, coupons, onBac
                 </form>
                 <div className="divide-y divide-slate-100 text-xs">
                   {coupons.map((cp) => (
-                    <div key={cp.code} className="py-2 flex items-center justify-between">
+                    <div key={cp.id || cp.code} className="py-2 flex items-center justify-between gap-2">
                       <span><b>{cp.code}</b> — {cp.type === 'percent' ? `${cp.value}%` : `₹${cp.value}`} OFF (Min ₹{cp.min_order})</span>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          if (!confirm(`Delete coupon ${cp.code}?`)) return;
+                          await apiFetch(`/admin/coupons/${cp.id}`, { method: 'DELETE', adminPin: pin });
+                          onRefreshStore();
+                        }}
+                        className="text-rose-600 hover:text-rose-800 font-bold inline-flex items-center gap-1 cursor-pointer shrink-0"
+                        title={`Delete ${cp.code}`}
+                      >
+                        <Trash2 className="w-3.5 h-3.5" /> Delete
+                      </button>
                     </div>
                   ))}
                 </div>

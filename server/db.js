@@ -194,6 +194,8 @@ const SCHEMA_SQL = `
     email TEXT DEFAULT '',
     password_hash TEXT NOT NULL,
     avatar_url TEXT DEFAULT '',
+    cart_json TEXT DEFAULT '[]',
+    wishlist_json TEXT DEFAULT '[]',
     created_at TEXT DEFAULT (datetime('now', '+5 hours', '+30 minutes'))
   );
 
@@ -279,6 +281,13 @@ async function initDatabase() {
       }
       if (!ordCols.includes('payment_ref')) {
         await dbExec("ALTER TABLE orders ADD COLUMN payment_ref TEXT DEFAULT '';");
+      }
+      const userCols = (await dbAll('PRAGMA table_info(users)')).map((c) => c.name);
+      if (!userCols.includes('cart_json')) {
+        await dbExec("ALTER TABLE users ADD COLUMN cart_json TEXT DEFAULT '[]';");
+      }
+      if (!userCols.includes('wishlist_json')) {
+        await dbExec("ALTER TABLE users ADD COLUMN wishlist_json TEXT DEFAULT '[]';");
       }
     } catch (_) {}
   })();

@@ -187,6 +187,7 @@ export default function GlobalFooter({
               <li><button onClick={() => onNavigate('about')} className="hover:text-[#a6e75b] cursor-pointer">About Yug Provision</button></li>
               <li><button onClick={() => onNavigate('contact')} className="hover:text-[#a6e75b] cursor-pointer">Contact Us &amp; Bulk Orders</button></li>
               <li><button onClick={() => onNavigate('privacy')} className="hover:text-[#a6e75b] cursor-pointer">Privacy Policy</button></li>
+              <li><button onClick={() => onNavigate('delete-account')} className="hover:text-[#a6e75b] cursor-pointer">Delete Account &amp; Data</button></li>
               <li><button onClick={() => onNavigate('terms')} className="hover:text-[#a6e75b] cursor-pointer">Terms &amp; Conditions</button></li>
             </ul>
             <div className="pt-2">

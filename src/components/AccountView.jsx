@@ -43,6 +43,7 @@ export default function AccountView({
   });
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
   const [savingProfile, setSavingProfile] = useState(false);
+  const [deletingAccount, setDeletingAccount] = useState(false);
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
 
@@ -229,7 +230,7 @@ export default function AccountView({
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               onClick={() => setEditingProfile(!editingProfile)}
               className="px-3.5 py-2 rounded-xl border border-[#e8e8ed] hover:bg-[#f4f5f7] text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
@@ -241,6 +242,25 @@ export default function AccountView({
               className="px-3.5 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
             >
               <LogOut className="w-3.5 h-3.5" /> Logout
+            </button>
+            <button
+              type="button"
+              disabled={deletingAccount}
+              onClick={async () => {
+                if (!confirm('Permanently delete your Yug Provision account, saved addresses, cart, wishlist & personal data? This cannot be undone.')) return;
+                setDeletingAccount(true);
+                try {
+                  await apiFetch('/auth/account', { method: 'DELETE' });
+                  onLogout();
+                } catch (e) {
+                  setErr(e.message);
+                } finally {
+                  setDeletingAccount(false);
+                }
+              }}
+              className="px-3.5 py-2 rounded-xl border border-rose-200 hover:bg-rose-600 hover:text-white text-rose-700 text-xs font-extrabold flex items-center gap-1.5 cursor-pointer transition disabled:opacity-50"
+            >
+              <Trash2 className="w-3.5 h-3.5" /> {deletingAccount ? 'Deleting...' : 'Delete My Account'}
             </button>
           </div>
         </div>

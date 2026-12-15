@@ -161,6 +161,8 @@ export default function Storefront({
       ? 'Contact Yug Provision Jobat — Bulk Rashan, Support & Store Location'
       : appTab === 'privacy'
       ? 'Privacy Policy — Yug Provision Jobat'
+      : appTab === 'delete-account'
+      ? 'Delete Account & Data — Yug Provision: Jobat Kirana'
       : appTab === 'terms'
       ? 'Terms & Conditions — Yug Provision Jobat'
       : appTab === 'reorder'
@@ -1160,14 +1162,15 @@ export default function Storefront({
         />
       )}
 
-      {/* ==================== TAB 5: ABOUT / CONTACT / PRIVACY / TERMS ==================== */}
-      {['about', 'contact', 'privacy', 'terms'].includes(appTab) && (
+      {/* ==================== TAB 5: ABOUT / CONTACT / PRIVACY / TERMS / DELETE ACCOUNT ==================== */}
+      {['about', 'contact', 'privacy', 'terms', 'delete-account'].includes(appTab) && (
         <LegalInfoPages
           page={appTab}
           settings={settings}
           areas={areas}
           onBackHome={goBackOrHome}
           onNavigate={navigateTab}
+          onAccountDeleted={onLogout}
         />
       )}
 

@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 
-const VALID_TABS = ['home', 'categories', 'reorder', 'account', 'about', 'contact', 'privacy', 'terms'];
+const VALID_TABS = ['home', 'categories', 'reorder', 'account', 'about', 'contact', 'privacy', 'terms', 'delete-account'];
 
 function parseInitialNav(defaultSplitCategory) {
   const savedState = window.history.state;
@@ -26,7 +26,7 @@ function parseInitialNav(defaultSplitCategory) {
   let appTab = 'home';
   if (page === 'wishlist') appTab = 'reorder';
   else if (page === 'account') appTab = 'account';
-  else if (['about', 'contact', 'privacy', 'terms'].includes(page)) appTab = page;
+  else if (['about', 'contact', 'privacy', 'terms', 'delete-account'].includes(page)) appTab = page;
   else if (view === 'categories') appTab = 'categories';
 
   const overlayStack = [];
@@ -60,7 +60,7 @@ function buildUrl(nav) {
     return `/?product=${encodeURIComponent(topOverlay.productId || topOverlay.product.id)}`;
   }
 
-  if (['about', 'contact', 'privacy', 'terms'].includes(nav.appTab)) {
+  if (['about', 'contact', 'privacy', 'terms', 'delete-account'].includes(nav.appTab)) {
     return `/?page=${nav.appTab}`;
   }
   if (nav.appTab === 'categories') return '/?view=categories';

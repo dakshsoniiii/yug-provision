@@ -15,11 +15,34 @@ import {
 import { apiFetch } from '../api';
 import BrandLogo from './BrandLogo';
 
-export default function LegalInfoPages({ page, settings, areas, onBackHome, onNavigate }) {
+export default function LegalInfoPages({ page, settings, areas, onBackHome, onNavigate, onAccountDeleted }) {
   const [form, setForm] = useState({ name: '', phone: '', email: '', subject: 'General Inquiry', message: '' });
   const [sending, setSending] = useState(false);
   const [sent, setSent] = useState(false);
   const [err, setErr] = useState('');
+
+  const [delForm, setDelForm] = useState({ identifier: '', password: '' });
+  const [deleting, setDeleting] = useState(false);
+  const [delDone, setDelDone] = useState('');
+  const [delErr, setDelErr] = useState('');
+
+  async function handleAccountDeleteWeb(e) {
+    e.preventDefault();
+    setDelErr('');
+    setDelDone('');
+    if (!confirm('Permanently delete your Yug Provision account and personal data? This cannot be undone.')) return;
+    setDeleting(true);
+    try {
+      const res = await apiFetch('/auth/delete-account', { method: 'POST', body: delForm });
+      setDelDone(res.message || 'Account permanently deleted.');
+      setDelForm({ identifier: '', password: '' });
+      if (onAccountDeleted) onAccountDeleted();
+    } catch (error) {
+      setDelErr(error.message);
+    } finally {
+      setDeleting(false);
+    }
+  }
 
   async function handleContactSubmit(e) {
     e.preventDefault();
@@ -50,6 +73,7 @@ export default function LegalInfoPages({ page, settings, areas, onBackHome, onNa
             { id: 'about', label: 'About Us' },
             { id: 'contact', label: 'Contact Us' },
             { id: 'privacy', label: 'Privacy Policy' },
+            { id: 'delete-account', label: 'Delete Account' },
             { id: 'terms', label: 'Terms & Conditions' },
           ].map((t) => (
             <button
@@ -257,11 +281,105 @@ export default function LegalInfoPages({ page, settings, areas, onBackHome, onNa
           </section>
 
           <section className="space-y-2">
-            <h2 className="font-black text-base text-[#0b221e]">4. Account Updates & Deletion</h2>
+            <h2 className="font-black text-base text-[#0b221e]">4. Account Updates &amp; Deletion</h2>
             <p>
-              You can edit your name, phone, email, profile photo, or saved addresses anytime inside the <strong>Account / Profile</strong> section, or contact us at <strong>{settings.phone}</strong> to delete your account data.
+              You can edit your profile or delete your account anytime inside the <strong>Account / Profile</strong> section, use our self-service{' '}
+              <button onClick={() => onNavigate('delete-account')} className="text-[#013d35] font-extrabold underline cursor-pointer">
+                Delete Account &amp; Data page
+              </button>
+              , or contact us at <strong>{settings.phone}</strong>.
             </p>
           </section>
+        </article>
+      )}
+
+      {/* ==================== DELETE ACCOUNT & DATA (PLAY STORE COMPLIANCE) ==================== */}
+      {page === 'delete-account' && (
+        <article className="bg-[#f8f9f8] border border-[#eaedeb] rounded-3xl p-6 sm:p-10 space-y-6 text-sm text-slate-700 leading-relaxed">
+          <div className="space-y-1">
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-rose-100 text-rose-800 text-xs font-extrabold">
+              <ShieldCheck className="w-4 h-4" /> Account &amp; Data Deletion Request
+            </div>
+            <h1 className="text-2xl sm:text-3xl font-black text-[#0b221e] pt-1">
+              Delete Your Account — Yug Provision: Jobat Kirana
+            </h1>
+            <p className="text-xs text-slate-500">
+              Developer / Store Name: <strong>Yug Provision</strong> (Yug Provision Jobat, Dist. Alirajpur, MP 457990)
+            </p>
+          </div>
+
+          <section className="bg-white rounded-2xl border border-[#eaedeb] p-5 space-y-2.5">
+            <h2 className="font-black text-base text-[#0b221e]">How to Request Account Deletion</h2>
+            <ol className="list-decimal pl-5 space-y-1.5 text-xs sm:text-sm">
+              <li>
+                <strong>Inside the Yug Provision Android App / Website:</strong> Sign in → open <strong>Account / Profile</strong> → tap <strong>Delete My Account</strong> → confirm permanent deletion.
+              </li>
+              <li>
+                <strong>Online Self-Service (Using the form below):</strong> Enter your registered Mobile Number or Email and Password below to delete your account immediately without needing the app installed.
+              </li>
+              <li>
+                <strong>Store Support Request:</strong> Call or WhatsApp <strong>{settings.phone}</strong> from your registered mobile number, or message us via{' '}
+                <button onClick={() => onNavigate('contact')} className="text-[#013d35] font-bold underline cursor-pointer">
+                  Contact Us
+                </button>
+                .
+              </li>
+            </ol>
+          </section>
+
+          <section className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs sm:text-sm">
+            <div className="bg-white rounded-2xl border border-emerald-200 p-5 space-y-2">
+              <h3 className="font-black text-emerald-900">Data Deleted Immediately</h3>
+              <ul className="list-disc pl-5 space-y-1 text-slate-600">
+                <li>Full name, phone number, email address &amp; login credentials</li>
+                <li>Saved Jobat delivery addresses &amp; landmarks</li>
+                <li>Uploaded profile photo, saved cart &amp; wishlist items</li>
+                <li>Kirana Parchhi handwritten list text &amp; photo links</li>
+                <li>Personal order alerts, notification history &amp; active sessions</li>
+              </ul>
+            </div>
+
+            <div className="bg-white rounded-2xl border border-amber-200 p-5 space-y-2">
+              <h3 className="font-black text-amber-900">Data Retained &amp; Retention Period</h3>
+              <p className="text-slate-600 leading-relaxed">
+                Your personal identifiers (name, phone, address, notes, parchhi uploads) are erased immediately upon deletion. Non-personal, anonymized accounting totals &amp; retail invoice numbers (without customer identity) may be retained for up to <strong>36 months</strong> solely for Indian GST/tax and store billing audit compliance, after which they are purged.
+              </p>
+            </div>
+          </section>
+
+          <form onSubmit={handleAccountDeleteWeb} className="bg-white rounded-2xl border border-rose-200 p-5 space-y-3 max-w-lg">
+            <h3 className="font-black text-base text-rose-800">Delete Account Now (Instant Verification)</h3>
+            {delErr && <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-bold">{delErr}</div>}
+            {delDone && (
+              <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 shrink-0" /> {delDone}
+              </div>
+            )}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+              <input
+                required
+                value={delForm.identifier}
+                onChange={(e) => setDelForm({ ...delForm, identifier: e.target.value })}
+                placeholder="Registered Mobile or Email *"
+                className="px-3 py-2.5 border border-slate-200 rounded-xl"
+              />
+              <input
+                required
+                type="password"
+                value={delForm.password}
+                onChange={(e) => setDelForm({ ...delForm, password: e.target.value })}
+                placeholder="Account Password *"
+                className="px-3 py-2.5 border border-slate-200 rounded-xl"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={deleting}
+              className="px-5 py-2.5 rounded-full bg-rose-600 hover:bg-rose-700 text-white font-black text-xs cursor-pointer disabled:opacity-60"
+            >
+              {deleting ? 'Deleting Account...' : 'Permanently Delete My Account & Data'}
+            </button>
+          </form>
         </article>
       )}
 

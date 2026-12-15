@@ -331,6 +331,57 @@ app.put(
   })
 );
 
+// Delete customer account & personal data permanently (Play Store compliant)
+async function deleteCustomerAccountData(userId) {
+  await withTransaction(async (tx) => {
+    await tx.run('DELETE FROM notification_reads WHERE viewer_key = ?', `u:${userId}`);
+    await tx.run('DELETE FROM notifications WHERE user_id = ?', userId);
+    await tx.run(
+      `UPDATE orders
+       SET user_id = NULL,
+           customer_name = 'Deleted User',
+           customer_phone = '0000000000',
+           address = 'Deleted on user request',
+           landmark = '',
+           notes = '',
+           parchhi_text = '',
+           parchhi_image = ''
+       WHERE user_id = ?`,
+      userId
+    );
+    await tx.run('DELETE FROM user_addresses WHERE user_id = ?', userId);
+    await tx.run('DELETE FROM user_sessions WHERE user_id = ?', userId);
+    await tx.run('DELETE FROM users WHERE id = ?', userId);
+  });
+}
+
+app.delete(
+  '/api/auth/account',
+  requireUser,
+  asyncHandler(async (req, res) => {
+    await deleteCustomerAccountData(req.user.id);
+    res.json({ ok: true, message: 'Your account and associated personal data have been permanently deleted.' });
+  })
+);
+
+app.post(
+  '/api/auth/delete-account',
+  asyncHandler(async (req, res) => {
+    const { identifier, password } = req.body;
+    if (!identifier || !password) {
+      return res.status(400).json({ error: 'Enter your registered mobile number or email and password.' });
+    }
+    const idClean = String(identifier).trim();
+    const phoneClean = idClean.replace(/\D/g, '').slice(-10);
+    const userRow = await dbGet('SELECT * FROM users WHERE phone = ? OR LOWER(email) = LOWER(?)', phoneClean, idClean);
+    if (!userRow || !verifyPassword(password, userRow.password_hash)) {
+      return res.status(401).json({ error: 'Invalid mobile/email or password.' });
+    }
+    await deleteCustomerAccountData(userRow.id);
+    res.json({ ok: true, message: 'Your Yug Provision account and personal data have been permanently deleted.' });
+  })
+);
+
 // Get current user profile, saved addresses & order history
 app.get(
   '/api/auth/me',
@@ -1762,7 +1813,7 @@ app.get(
   asyncHandler(async (req, res) => {
     const host = getPublicOrigin(req);
     const { categories: cats, products: prods } = await getStoreInitPayload();
-    const staticPages = ['/', '/?page=about', '/?page=contact', '/?page=privacy', '/?page=terms'];
+    const staticPages = ['/', '/?page=about', '/?page=contact', '/?page=privacy', '/?page=terms', '/?page=delete-account'];
     const urls = [
       ...staticPages.map((p) => `<url><loc>${host}${p}</loc><changefreq>daily</changefreq><priority>1.0</priority></url>`),
       ...cats.map((c) => `<url><loc>${host}/?category=${encodeURIComponent(c.slug)}</loc><changefreq>daily</changefreq><priority>0.8</priority></url>`),

@@ -1,6 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import { Search, Plus, Minus, Trash2, Printer, CheckCircle2, Receipt, Loader2 } from 'lucide-react';
 import { apiFetch } from '../api';
+import ProductThumb from './ProductThumb';
 
 export default function PosBillingTab({ adminPin, products, onBillCreated }) {
   const [search, setSearch] = useState('');
@@ -11,25 +12,40 @@ export default function PosBillingTab({ adminPin, products, onBillCreated }) {
   const [saving, setSaving] = useState(false);
   const [lastOrder, setLastOrder] = useState(null);
 
+  const inStockProducts = useMemo(
+    () => products.filter((p) => Number(p.stock ?? 0) > 0 && p.is_active !== 0),
+    [products]
+  );
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return products.slice(0, 18);
-    return products
-      .filter((p) => `${p.name} ${p.name_hi} ${p.brand}`.toLowerCase().includes(q))
-      .slice(0, 24);
-  }, [products, search]);
+    if (!q) return inStockProducts;
+    return inStockProducts.filter((p) =>
+      `${p.name} ${p.name_hi} ${p.brand} ${p.category_slug || ''} ${p.subcategory_slug || ''}`.toLowerCase().includes(q)
+    );
+  }, [inStockProducts, search]);
 
   function addItem(prod) {
+    const availStock = Number(prod.stock ?? 0);
+    if (availStock <= 0) return;
     setBillItems((prev) => {
       const ex = prev.find((i) => i.id === prod.id);
-      if (ex) return prev.map((i) => (i.id === prod.id ? { ...i, qty: i.qty + 1 } : i));
+      if (ex) {
+        if (ex.qty >= availStock) return prev;
+        return prev.map((i) => (i.id === prod.id ? { ...i, qty: i.qty + 1 } : i));
+      }
       return [...prev, { ...prod, qty: 1 }];
     });
   }
 
   function updateQty(id, qty) {
-    if (qty <= 0) setBillItems((prev) => prev.filter((i) => i.id !== id));
-    else setBillItems((prev) => prev.map((i) => (i.id === id ? { ...i, qty } : i)));
+    if (qty <= 0) {
+      setBillItems((prev) => prev.filter((i) => i.id !== id));
+    } else {
+      const liveProd = inStockProducts.find((p) => p.id === id);
+      const maxStock = Number(liveProd?.stock ?? 99);
+      setBillItems((prev) => prev.map((i) => (i.id === id ? { ...i, qty: Math.min(maxStock, qty) } : i)));
+    }
   }
 
   const grandTotal = billItems.reduce((s, i) => s + i.price * i.qty, 0);
@@ -68,8 +84,11 @@ export default function PosBillingTab({ adminPin, products, onBillCreated }) {
             <h3 className="font-black text-slate-900 text-base flex items-center gap-2">
               <Receipt className="w-4 h-4 text-emerald-600" /> Quick Counter / Phone POS
             </h3>
-            <p className="text-xs text-slate-500">Tap any item to add to instant counter bill — stock auto-updates</p>
+            <p className="text-xs text-slate-500">Showing all in-stock items — tap to add to instant counter bill</p>
           </div>
+          <span className="px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-extrabold shrink-0">
+            {filtered.length} In Stock
+          </span>
         </div>
 
         <div className="relative">
@@ -83,23 +102,37 @@ export default function PosBillingTab({ adminPin, products, onBillCreated }) {
           />
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 max-h-[460px] overflow-y-auto pr-1">
-          {filtered.map((p) => (
-            <button
-              key={p.id}
-              onClick={() => addItem(p)}
-              className="p-3 rounded-xl border border-slate-200 hover:border-emerald-500 hover:bg-emerald-50/40 text-left transition cursor-pointer flex flex-col justify-between gap-1.5"
-            >
-              <div>
-                <div className="font-bold text-xs text-slate-900 line-clamp-2">{p.name}</div>
-                <div className="text-[10px] text-slate-500">{p.unit} • Stock: {p.stock}</div>
-              </div>
-              <div className="flex items-center justify-between">
-                <span className="font-black text-sm text-emerald-700">₹{p.price}</span>
-                <span className="px-2 py-0.5 rounded-md bg-emerald-600 text-white text-[10px] font-bold">+ Add</span>
-              </div>
-            </button>
-          ))}
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-2.5 max-h-[540px] overflow-y-auto pr-1">
+          {filtered.length === 0 ? (
+            <div className="col-span-full py-10 text-center text-xs text-slate-400">
+              No matching in-stock products found.
+            </div>
+          ) : (
+            filtered.map((p) => {
+              const inBillQty = billItems.find((b) => b.id === p.id)?.qty || 0;
+              const atMax = inBillQty >= Number(p.stock ?? 0);
+              return (
+                <button
+                  key={p.id}
+                  onClick={() => addItem(p)}
+                  disabled={atMax}
+                  className="p-2.5 rounded-xl border border-slate-200 hover:border-emerald-500 hover:bg-emerald-50/40 disabled:opacity-50 text-left transition cursor-pointer flex items-center gap-2.5"
+                >
+                  <ProductThumb product={p} className="w-14 h-14 rounded-lg shrink-0 border border-slate-100 bg-white" hideBrand />
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="font-bold text-xs text-slate-900 line-clamp-2 leading-tight">{p.name}</div>
+                    <div className="text-[10px] text-slate-500 truncate">{p.unit} • Stock: {p.stock}</div>
+                    <div className="flex items-center justify-between pt-0.5">
+                      <span className="font-black text-sm text-emerald-700">₹{p.price}</span>
+                      <span className="px-2 py-0.5 rounded-md bg-emerald-600 text-white text-[10px] font-bold">
+                        {inBillQty > 0 ? `+ Add (${inBillQty})` : '+ Add'}
+                      </span>
+                    </div>
+                  </div>
+                </button>
+              );
+            })
+          )}
         </div>
       </div>
 
@@ -137,6 +170,7 @@ export default function PosBillingTab({ adminPin, products, onBillCreated }) {
             ) : (
               billItems.map((it) => (
                 <div key={it.id} className="py-2 flex items-center justify-between gap-2 text-xs">
+                  <ProductThumb product={it} className="w-9 h-9 rounded-lg shrink-0 border border-slate-100" hideBrand />
                   <div className="min-w-0 flex-1">
                     <div className="font-bold text-slate-800 truncate">{it.name}</div>
                     <div className="text-[10px] text-slate-400">₹{it.price} × {it.qty} ({it.unit})</div>
@@ -146,7 +180,11 @@ export default function PosBillingTab({ adminPin, products, onBillCreated }) {
                       {it.qty === 1 ? <Trash2 className="w-3 h-3 text-rose-500" /> : <Minus className="w-3 h-3" />}
                     </button>
                     <span className="w-5 text-center font-bold">{it.qty}</span>
-                    <button onClick={() => updateQty(it.id, it.qty + 1)} className="p-1 rounded bg-slate-100 cursor-pointer">
+                    <button
+                      onClick={() => updateQty(it.id, it.qty + 1)}
+                      disabled={it.qty >= Number(it.stock ?? 99)}
+                      className="p-1 rounded bg-slate-100 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                    >
                       <Plus className="w-3 h-3" />
                     </button>
                   </div>

@@ -63,6 +63,16 @@ async function dbExec(sql) {
   await client.executeMultiple(sql);
 }
 
+async function dbBatch(statements) {
+  if (!statements || statements.length === 0) return [];
+  const formatted = statements.map((st) =>
+    typeof st === 'string'
+      ? { sql: st, args: [] }
+      : { sql: st.sql, args: sanitizeArgs(st.args || []) }
+  );
+  return client.batch(formatted, 'write');
+}
+
 async function withTransaction(fn) {
   const tx = await client.transaction('write');
   const txApi = {
@@ -257,6 +267,25 @@ const SCHEMA_SQL = `
     image_url TEXT DEFAULT '',
     FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE CASCADE
   );
+
+  CREATE TABLE IF NOT EXISTS push_subscriptions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    endpoint TEXT UNIQUE NOT NULL,
+    p256dh TEXT NOT NULL,
+    auth TEXT NOT NULL,
+    user_id INTEGER,
+    viewer_key TEXT DEFAULT '',
+    user_agent TEXT DEFAULT '',
+    created_at TEXT DEFAULT (datetime('now', '+5 hours', '+30 minutes'))
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_orders_user_id ON orders(user_id, id DESC);
+  CREATE INDEX IF NOT EXISTS idx_order_items_order_id ON order_items(order_id);
+  CREATE INDEX IF NOT EXISTS idx_notifications_user_id ON notifications(user_id, id DESC);
+  CREATE INDEX IF NOT EXISTS idx_products_active ON products(is_active, is_featured DESC, id DESC);
+  CREATE INDEX IF NOT EXISTS idx_products_cat ON products(category_slug, is_active);
+  CREATE INDEX IF NOT EXISTS idx_push_user_id ON push_subscriptions(user_id);
+  CREATE INDEX IF NOT EXISTS idx_push_viewer_key ON push_subscriptions(viewer_key);
 `;
 
 let initPromise = null;
@@ -308,6 +337,21 @@ async function setSetting(key, value) {
   );
 }
 
+async function setSettingsBulk(entries) {
+  const list = entries.filter(([k]) => k);
+  if (list.length === 0) return;
+  const placeholders = list.map(() => '(?, ?)').join(', ');
+  const args = [];
+  for (const [k, v] of list) {
+    args.push(String(k), String(v));
+  }
+  await dbRun(
+    `INSERT INTO settings (key, value) VALUES ${placeholders}
+     ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+    ...args
+  );
+}
+
 async function getAllSettings() {
   const rows = await dbAll('SELECT key, value FROM settings');
   const obj = {};
@@ -323,8 +367,10 @@ module.exports = {
   dbAll,
   dbRun,
   dbExec,
+  dbBatch,
   withTransaction,
   getSetting,
   setSetting,
+  setSettingsBulk,
   getAllSettings,
 };

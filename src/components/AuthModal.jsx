@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { X, Phone, Mail, User, Lock, MapPin, ShieldCheck } from 'lucide-react';
+import { X, Phone, Mail, User, Lock, MapPin, ShieldCheck, Loader2 } from 'lucide-react';
 import { apiFetch } from '../api';
 
 export default function AuthModal({ open, onClose, areas = [], reason = '', onAuthSuccess }) {
@@ -185,9 +185,16 @@ export default function AuthModal({ open, onClose, areas = [], reason = '', onAu
               <button
                 type="submit"
                 disabled={loading}
-                className="w-full py-3.5 rounded-full bg-[#a6e75b] hover:bg-[#95db45] text-[#013d35] font-black text-sm shadow-md cursor-pointer disabled:opacity-50"
+                className="w-full py-3.5 rounded-full bg-[#a6e75b] hover:bg-[#95db45] text-[#013d35] font-black text-sm shadow-md cursor-pointer disabled:opacity-75 flex items-center justify-center gap-2"
               >
-                {loading ? 'Creating Account...' : 'Create Account & Continue →'}
+                {loading ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    Creating Account...
+                  </>
+                ) : (
+                  'Create Account & Continue →'
+                )}
               </button>
             </form>
           ) : (
@@ -218,9 +225,16 @@ export default function AuthModal({ open, onClose, areas = [], reason = '', onAu
               <button
                 type="submit"
                 disabled={loading}
-                className="w-full py-3.5 rounded-full bg-[#a6e75b] hover:bg-[#95db45] text-[#013d35] font-black text-sm shadow-md cursor-pointer disabled:opacity-50"
+                className="w-full py-3.5 rounded-full bg-[#a6e75b] hover:bg-[#95db45] text-[#013d35] font-black text-sm shadow-md cursor-pointer disabled:opacity-75 flex items-center justify-center gap-2"
               >
-                {loading ? 'Signing In...' : 'Sign In →'}
+                {loading ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    Signing In...
+                  </>
+                ) : (
+                  'Sign In →'
+                )}
               </button>
             </form>
           )}

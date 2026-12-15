@@ -1,8 +1,9 @@
 import React, { useState, useEffect } from 'react';
-import { X, MapPin, Phone, User, Clock, CreditCard, CheckCircle2, Printer, MessageCircle, QrCode, Plus, Store, Bike } from 'lucide-react';
+import { X, MapPin, Phone, User, Clock, CreditCard, CheckCircle2, Printer, MessageCircle, QrCode, Plus, Store, Bike, Loader2 } from 'lucide-react';
 import QRCode from 'qrcode';
 import { apiFetch } from '../api';
 import InvoiceModal from './InvoiceModal';
+import UpiPaymentApps from './UpiPaymentApps';
 
 export default function CheckoutModal({
   open,
@@ -195,24 +196,26 @@ export default function CheckoutModal({
             </div>
 
             {placedOrder.payment_method === 'UPI_NOW' && settings.upi_id && (
-              <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 flex flex-col sm:flex-row items-center justify-between gap-4">
-                <div className="flex items-center gap-3">
-                  {qrUrl && <img src={qrUrl} alt="UPI QR" className="w-24 h-24 rounded-xl bg-white p-1 border" />}
-                  <div>
-                    <p className="font-bold text-sm text-[#013d35] flex items-center gap-1.5">
-                      <QrCode className="w-4 h-4" /> Scan or Tap to Pay via UPI
-                    </p>
-                    <p className="text-xs text-slate-700 mt-1">
-                      UPI ID: <b className="select-all">{settings.upi_id}</b> • Amount: <b>₹{placedOrder.total}</b>
-                    </p>
+              <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 space-y-3">
+                <div className="flex flex-col sm:flex-row items-center justify-between gap-3">
+                  <div className="flex items-center gap-3">
+                    {qrUrl && <img src={qrUrl} alt="UPI QR" className="w-24 h-24 rounded-xl bg-white p-1 border" />}
+                    <div>
+                      <p className="font-bold text-sm text-[#013d35] flex items-center gap-1.5">
+                        <QrCode className="w-4 h-4" /> Scan or Choose UPI App
+                      </p>
+                      <p className="text-xs text-slate-700 mt-1">
+                        UPI ID: <b className="select-all">{settings.upi_id}</b> • Amount: <b>₹{placedOrder.total}</b>
+                      </p>
+                    </div>
                   </div>
                 </div>
-                <a
-                  href={`upi://pay?pa=${encodeURIComponent(settings.upi_id)}&pn=${encodeURIComponent(settings.store_name)}&am=${placedOrder.total}&cu=INR&tn=${encodeURIComponent(placedOrder.order_number)}`}
-                  className="px-4 py-2.5 rounded-full bg-[#013d35] text-[#a6e75b] text-xs font-black shrink-0"
-                >
-                  Open UPI App
-                </a>
+                <UpiPaymentApps
+                  upiId={settings.upi_id}
+                  storeName={settings.store_name}
+                  amount={placedOrder.total}
+                  orderNumber={placedOrder.order_number}
+                />
               </div>
             )}
 
@@ -511,13 +514,18 @@ export default function CheckoutModal({
             <button
               type="submit"
               disabled={submitting}
-              className="w-full py-3.5 rounded-full bg-[#a6e75b] hover:bg-[#95db45] text-[#013d35] font-black text-base shadow-md cursor-pointer disabled:opacity-50"
+              className="w-full py-3.5 rounded-full bg-[#a6e75b] hover:bg-[#95db45] text-[#013d35] font-black text-base shadow-md cursor-pointer disabled:opacity-75 flex items-center justify-center gap-2 transition-opacity"
             >
-              {submitting
-                ? 'Placing Order...'
-                : isPickup
-                ? `Confirm Store Pickup • ₹${grandTotal}`
-                : `Place Delivery Order • ₹${grandTotal}`}
+              {submitting ? (
+                <>
+                  <Loader2 className="w-5 h-5 animate-spin" />
+                  Placing Order...
+                </>
+              ) : isPickup ? (
+                `Confirm Store Pickup • ₹${grandTotal}`
+              ) : (
+                `Place Delivery Order • ₹${grandTotal}`
+              )}
             </button>
           </form>
         )}

@@ -24,6 +24,17 @@ function detectPlatform() {
   return { isIOS, isStandalone, supportsNative };
 }
 
+function urlBase64ToUint8Array(base64String) {
+  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const rawData = window.atob(base64);
+  const outputArray = new Uint8Array(rawData.length);
+  for (let i = 0; i < rawData.length; ++i) {
+    outputArray[i] = rawData.charCodeAt(i);
+  }
+  return outputArray;
+}
+
 let sharedAudioCtx = null;
 
 function unlockAudioContext() {
@@ -82,6 +93,40 @@ async function showNativeBrowserNotification(notif) {
   } catch (_) {}
 }
 
+async function ensureWebPushSubscribed(viewerKey) {
+  try {
+    if (
+      typeof window === 'undefined' ||
+      !('serviceWorker' in navigator) ||
+      !('PushManager' in window) ||
+      typeof Notification === 'undefined' ||
+      Notification.permission !== 'granted'
+    ) {
+      return false;
+    }
+    const reg = await navigator.serviceWorker.ready;
+    if (!reg || !reg.pushManager) return false;
+
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub) {
+      const { publicKey } = await apiFetch('/push/vapid-public-key');
+      if (!publicKey) return false;
+      sub = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(publicKey),
+      });
+    }
+    if (sub) {
+      await apiFetch('/push/subscribe', {
+        method: 'POST',
+        body: { subscription: sub.toJSON ? sub.toJSON() : sub, viewer_key: viewerKey },
+      });
+      return true;
+    }
+  } catch (_) {}
+  return false;
+}
+
 export function useNotifications(userId, onRefreshStore) {
   const { isIOS, isStandalone, supportsNative } = detectPlatform();
   const [notifications, setNotifications] = useState([]);
@@ -95,13 +140,36 @@ export function useNotifications(userId, onRefreshStore) {
   const viewerKey = getViewerKey(userId);
   const popupTimerRef = useRef(null);
   const firstGestureAttemptedRef = useRef(false);
+  const latestNotifIdRef = useRef(0);
+  const hasLoadedOnceRef = useRef(false);
 
-  const loadNotifications = useCallback(async () => {
-    try {
-      const list = await apiFetch(`/notifications?viewer_key=${encodeURIComponent(viewerKey)}`);
-      setNotifications(list);
-    } catch (_) {}
-  }, [viewerKey]);
+  const showLiveAlert = useCallback((incoming, alsoNative = false) => {
+    setLivePopup(incoming);
+    clearTimeout(popupTimerRef.current);
+    popupTimerRef.current = setTimeout(() => setLivePopup(null), 8500);
+    playGentleChime();
+    if (alsoNative) showNativeBrowserNotification(incoming);
+  }, []);
+
+  const loadNotifications = useCallback(
+    async ({ popupIfNew = false } = {}) => {
+      try {
+        const list = await apiFetch(`/notifications?viewer_key=${encodeURIComponent(viewerKey)}`);
+        setNotifications(list);
+        if (Array.isArray(list) && list.length > 0) {
+          const newest = list[0];
+          if (hasLoadedOnceRef.current && popupIfNew && newest.id > latestNotifIdRef.current && !newest.is_read) {
+            showLiveAlert(newest, false);
+          }
+          if (newest.id > latestNotifIdRef.current) {
+            latestNotifIdRef.current = newest.id;
+          }
+        }
+        hasLoadedOnceRef.current = true;
+      } catch (_) {}
+    },
+    [viewerKey, showLiveAlert]
+  );
 
   const requestPushPermission = useCallback(async () => {
     unlockAudioContext();
@@ -130,6 +198,7 @@ export function useNotifications(userId, onRefreshStore) {
       }
       if (res === 'granted') {
         playGentleChime();
+        await ensureWebPushSubscribed(viewerKey);
         showNativeBrowserNotification({
           id: 'welcome',
           title: 'Yug Provision Alerts Enabled! 🔔',
@@ -140,16 +209,34 @@ export function useNotifications(userId, onRefreshStore) {
     } catch (_) {
       return permission;
     }
-  }, [supportsNative, isIOS, isStandalone, permission]);
+  }, [supportsNative, isIOS, isStandalone, permission, viewerKey]);
 
-  // Register Service Worker & unlock iOS/Android audio on first touch
+  // Register Service Worker, listen for push messages, and re-sync VAPID subscription if granted
   useEffect(() => {
     if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.register('/sw.js').catch(() => {});
+      navigator.serviceWorker
+        .register('/sw.js')
+        .then(() => {
+          if (supportsNative && Notification.permission === 'granted') {
+            ensureWebPushSubscribed(viewerKey);
+          }
+        })
+        .catch(() => {});
+
+      const onSwMessage = (ev) => {
+        if (ev.data?.type === 'YUG_PUSH_RECEIVED') {
+          loadNotifications({ popupIfNew: true });
+          if (onRefreshStore) onRefreshStore();
+        }
+      };
+      navigator.serviceWorker.addEventListener('message', onSwMessage);
+      return () => navigator.serviceWorker.removeEventListener('message', onSwMessage);
     }
-    const onFirstTouch = () => {
-      unlockAudioContext();
-    };
+  }, [supportsNative, viewerKey, loadNotifications, onRefreshStore]);
+
+  // Unlock audio on first touch
+  useEffect(() => {
+    const onFirstTouch = () => unlockAudioContext();
     window.addEventListener('pointerdown', onFirstTouch, { passive: true, once: true });
     return () => window.removeEventListener('pointerdown', onFirstTouch);
   }, []);
@@ -165,6 +252,7 @@ export function useNotifications(userId, onRefreshStore) {
           setPermission(res);
           if (res === 'granted') {
             setAutoPromptMode(null);
+            await ensureWebPushSubscribed(viewerKey);
             showNativeBrowserNotification({
               id: 'welcome',
               title: 'Yug Provision Alerts Enabled! 🔔',
@@ -181,7 +269,6 @@ export function useNotifications(userId, onRefreshStore) {
         }
       }, 650);
 
-      // On mobile Chrome / Safari, first tap anywhere triggers the native permission dialog cleanly
       const onGestureAsk = () => {
         if (firstGestureAttemptedRef.current) return;
         if (sessionStorage.getItem('yug_notif_prompt_dismissed') === '1') return;
@@ -204,39 +291,93 @@ export function useNotifications(userId, onRefreshStore) {
       }, 850);
       return () => clearTimeout(timer);
     }
-  }, [supportsNative, isIOS, isStandalone, requestPushPermission]);
+  }, [supportsNative, isIOS, isStandalone, requestPushPermission, viewerKey]);
 
-  // Load initial list & subscribe to Real-Time SSE stream
+  // Real-Time SSE Stream + Auto-Reconnect + iPhone/Android Foreground Wakeup Sync
   useEffect(() => {
-    loadNotifications();
-    const token = localStorage.getItem('yug_user_token') || '';
-    const es = new EventSource(
-      `/api/notifications/stream?viewer_key=${encodeURIComponent(viewerKey)}&token=${encodeURIComponent(token)}`
-    );
+    loadNotifications({ popupIfNew: false });
 
-    es.addEventListener('notification', (ev) => {
+    let es = null;
+    let reconnectTimer = null;
+    let closedByCleanup = false;
+
+    const connectSse = () => {
+      if (closedByCleanup) return;
       try {
-        const incoming = JSON.parse(ev.data);
-        setNotifications((prev) => {
-          if (prev.some((n) => n.id === incoming.id)) return prev;
-          return [{ ...incoming, is_read: 0 }, ...prev];
-        });
-        setLivePopup(incoming);
-        clearTimeout(popupTimerRef.current);
-        popupTimerRef.current = setTimeout(() => setLivePopup(null), 8500);
-        playGentleChime();
-        showNativeBrowserNotification(incoming);
-        if (onRefreshStore && (incoming.type === 'order' || incoming.type === 'bill_ready')) {
-          onRefreshStore();
-        }
+        if (es) es.close();
       } catch (_) {}
-    });
+
+      const token = localStorage.getItem('yug_user_token') || '';
+      es = new EventSource(
+        `/api/events?viewer_key=${encodeURIComponent(viewerKey)}&token=${encodeURIComponent(token)}`
+      );
+
+      es.addEventListener('notification', (ev) => {
+        try {
+          const incoming = JSON.parse(ev.data);
+          if (incoming.id && incoming.id > latestNotifIdRef.current) {
+            latestNotifIdRef.current = incoming.id;
+          }
+          setNotifications((prev) => {
+            if (prev.some((n) => n.id === incoming.id)) return prev;
+            return [{ ...incoming, is_read: 0 }, ...prev];
+          });
+          showLiveAlert(incoming, true);
+          if (onRefreshStore && (incoming.type === 'order' || incoming.type === 'bill_ready')) {
+            onRefreshStore();
+          }
+        } catch (_) {}
+      });
+
+      es.addEventListener('order_update', () => {
+        if (onRefreshStore) onRefreshStore();
+      });
+
+      es.addEventListener('store_update', () => {
+        if (onRefreshStore) onRefreshStore();
+      });
+
+      es.onerror = () => {
+        if (closedByCleanup) return;
+        try {
+          es.close();
+        } catch (_) {}
+        clearTimeout(reconnectTimer);
+        reconnectTimer = setTimeout(connectSse, 2000);
+      };
+    };
+
+    connectSse();
+
+    // Critical for iPhone Add-to-Home-Screen PWA & Android background resume:
+    // iOS suspends JS timers when backgrounded; wake immediately when user returns!
+    const handleForegroundWake = () => {
+      if (document.visibilityState && document.visibilityState !== 'visible') return;
+      loadNotifications({ popupIfNew: true });
+      if (onRefreshStore) onRefreshStore();
+      if (!es || es.readyState === EventSource.CLOSED) {
+        connectSse();
+      }
+    };
+
+    window.addEventListener('visibilitychange', handleForegroundWake);
+    window.addEventListener('pageshow', handleForegroundWake);
+    window.addEventListener('focus', handleForegroundWake);
+    window.addEventListener('online', handleForegroundWake);
 
     return () => {
-      es.close();
+      closedByCleanup = true;
+      clearTimeout(reconnectTimer);
       clearTimeout(popupTimerRef.current);
+      window.removeEventListener('visibilitychange', handleForegroundWake);
+      window.removeEventListener('pageshow', handleForegroundWake);
+      window.removeEventListener('focus', handleForegroundWake);
+      window.removeEventListener('online', handleForegroundWake);
+      try {
+        if (es) es.close();
+      } catch (_) {}
     };
-  }, [viewerKey, userId, loadNotifications, onRefreshStore]);
+  }, [viewerKey, userId, loadNotifications, onRefreshStore, showLiveAlert]);
 
   async function markRead(id) {
     setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, is_read: 1 } : n)));

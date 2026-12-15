@@ -22,6 +22,7 @@ import {
   Flame,
   Bell,
   ArrowLeft,
+  Loader2,
 } from 'lucide-react';
 import ProductThumb, { getCategoryStudioImage } from './ProductThumb';
 import BrandLogo from './BrandLogo';
@@ -187,6 +188,7 @@ export default function Storefront({
     dismissAutoPrompt,
     requestPushPermission,
   } = useNotifications(user?.id, onRefreshData);
+  const [enablingPush, setEnablingPush] = useState(false);
 
   function handleNotificationAction(n, fromDrawer = false) {
     const act = n.cta_action || 'home';
@@ -1230,13 +1232,20 @@ export default function Storefront({
               Later
             </button>
             <button
+              disabled={enablingPush}
               onClick={async () => {
-                await requestPushPermission();
-                dismissAutoPrompt();
+                setEnablingPush(true);
+                try {
+                  await requestPushPermission();
+                  dismissAutoPrompt();
+                } finally {
+                  setEnablingPush(false);
+                }
               }}
-              className="px-4 py-1.5 rounded-full bg-[#a6e75b] hover:bg-[#96db47] text-[#013d35] text-xs font-black cursor-pointer"
+              className="px-4 py-1.5 rounded-full bg-[#a6e75b] hover:bg-[#96db47] text-[#013d35] text-xs font-black cursor-pointer inline-flex items-center gap-1.5 disabled:opacity-75"
             >
-              {autoPromptMode === 'ios-guide' ? '🔊 Enable Live Alerts' : '🔔 Allow Notifications'}
+              {enablingPush && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+              {enablingPush ? 'Enabling...' : autoPromptMode === 'ios-guide' ? '🔊 Enable Live Alerts' : '🔔 Allow Notifications'}
             </button>
           </div>
         </div>

@@ -11,6 +11,7 @@ import {
   Award,
   FileText,
   ArrowLeft,
+  Loader2,
 } from 'lucide-react';
 import { apiFetch } from '../api';
 import BrandLogo from './BrandLogo';
@@ -241,9 +242,10 @@ export default function LegalInfoPages({ page, settings, areas, onBackHome, onNa
               <button
                 type="submit"
                 disabled={sending}
-                className="px-6 py-3 rounded-full bg-[#013d35] hover:bg-[#012d27] text-[#a6e75b] font-black text-sm flex items-center gap-2 cursor-pointer"
+                className="px-6 py-3 rounded-full bg-[#013d35] hover:bg-[#012d27] text-[#a6e75b] font-black text-sm flex items-center gap-2 cursor-pointer disabled:opacity-75"
               >
-                <Send className="w-4 h-4" /> {sending ? 'Sending...' : 'Send Message'}
+                {sending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+                {sending ? 'Sending...' : 'Send Message'}
               </button>
             </form>
           </div>
@@ -375,8 +377,9 @@ export default function LegalInfoPages({ page, settings, areas, onBackHome, onNa
             <button
               type="submit"
               disabled={deleting}
-              className="px-5 py-2.5 rounded-full bg-rose-600 hover:bg-rose-700 text-white font-black text-xs cursor-pointer disabled:opacity-60"
+              className="px-5 py-2.5 rounded-full bg-rose-600 hover:bg-rose-700 text-white font-black text-xs cursor-pointer disabled:opacity-60 inline-flex items-center gap-1.5"
             >
+              {deleting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
               {deleting ? 'Deleting Account...' : 'Permanently Delete My Account & Data'}
             </button>
           </form>

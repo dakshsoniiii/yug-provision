@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { X, FileText, Upload, CheckCircle2, MessageCircle, Bike, Store } from 'lucide-react';
+import { X, FileText, Upload, CheckCircle2, MessageCircle, Bike, Store, Loader2 } from 'lucide-react';
 import { apiFetch, uploadFiles } from '../api';
 
 export default function ParchhiModal({ open, onClose, areas, selectedArea, settings, userBundle, onOrderCreated }) {
@@ -211,7 +211,7 @@ export default function ParchhiModal({ open, onClose, areas, selectedArea, setti
 
             <div>
               <label className="flex items-center justify-center gap-2 p-3 border-2 border-dashed border-amber-300 rounded-xl bg-amber-50/50 hover:bg-amber-50 cursor-pointer text-sm font-semibold text-amber-800">
-                <Upload className="w-4 h-4" />
+                {uploading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}
                 {uploading ? 'Uploading photo...' : form.parchhi_image ? '✓ Parchhi Photo Uploaded (Change)' : 'Or Upload Handwritten Parchhi Photo'}
                 <input type="file" accept="image/*" className="hidden" onChange={handlePhotoUpload} />
               </label>
@@ -223,9 +223,16 @@ export default function ParchhiModal({ open, onClose, areas, selectedArea, setti
             <button
               type="submit"
               disabled={submitting}
-              className="w-full py-3 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold text-sm shadow-md cursor-pointer disabled:opacity-50"
+              className="w-full py-3 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold text-sm shadow-md cursor-pointer disabled:opacity-75 flex items-center justify-center gap-2"
             >
-              {submitting ? 'Sending Parchhi...' : 'Send Kirana List to Yug Provision'}
+              {submitting ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  Sending Parchhi...
+                </>
+              ) : (
+                'Send Kirana List to Yug Provision'
+              )}
             </button>
           </form>
         )}

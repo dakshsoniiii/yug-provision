@@ -1,5 +1,5 @@
 import React, { useState, useMemo } from 'react';
-import { Search, Plus, Minus, Trash2, Printer, CheckCircle2, Receipt } from 'lucide-react';
+import { Search, Plus, Minus, Trash2, Printer, CheckCircle2, Receipt, Loader2 } from 'lucide-react';
 import { apiFetch } from '../api';
 
 export default function PosBillingTab({ adminPin, products, onBillCreated }) {
@@ -186,9 +186,10 @@ export default function PosBillingTab({ adminPin, products, onBillCreated }) {
           <button
             type="submit"
             disabled={billItems.length === 0 || saving}
-            className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-sm shadow-lg cursor-pointer disabled:opacity-40"
+            className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-sm shadow-lg cursor-pointer disabled:opacity-40 flex items-center justify-center gap-2"
           >
-            {saving ? 'Generating...' : `Complete Bill • ₹${grandTotal}`}
+            {saving && <Loader2 className="w-4 h-4 animate-spin" />}
+            {saving ? 'Generating Bill...' : `Complete Bill • ₹${grandTotal}`}
           </button>
         </form>
       </div>

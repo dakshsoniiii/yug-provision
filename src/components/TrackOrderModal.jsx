@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { X, Search, PhoneCall, Bike, RotateCcw, PackageCheck, Store } from 'lucide-react';
+import { X, Search, PhoneCall, Bike, RotateCcw, PackageCheck, Store, Loader2 } from 'lucide-react';
 import { apiFetch } from '../api';
 
 const DELIVERY_STEPS = [
@@ -79,9 +79,10 @@ export default function TrackOrderModal({ open, onClose, initialQuery = '', sett
             <button
               type="submit"
               disabled={loading}
-              className="px-5 py-2.5 rounded-xl bg-[#a6e75b] hover:bg-[#95db45] text-[#013d35] font-black text-sm cursor-pointer"
+              className="px-5 py-2.5 rounded-xl bg-[#a6e75b] hover:bg-[#95db45] text-[#013d35] font-black text-sm cursor-pointer disabled:opacity-75 inline-flex items-center gap-1.5"
             >
-              {loading ? '...' : 'Track'}
+              {loading && <Loader2 className="w-4 h-4 animate-spin" />}
+              {loading ? 'Tracking...' : 'Track'}
             </button>
           </form>
 

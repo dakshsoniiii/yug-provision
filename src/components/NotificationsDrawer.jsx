@@ -1,5 +1,5 @@
-import React from 'react';
-import { X, Bell, BellRing, CheckCheck, Sparkles, ArrowRight } from 'lucide-react';
+import React, { useState } from 'react';
+import { X, Bell, BellRing, CheckCheck, Sparkles, ArrowRight, Loader2 } from 'lucide-react';
 
 const TYPE_STYLE = {
   bill_ready: { label: 'Bill Ready', cls: 'bg-amber-100 text-amber-900' },
@@ -20,6 +20,7 @@ export default function NotificationsDrawer({
   onMarkAllRead,
   onAction,
 }) {
+  const [enabling, setEnabling] = useState(false);
   if (!open) return null;
 
   return (
@@ -82,10 +83,15 @@ export default function NotificationsDrawer({
             </div>
             {permission !== 'denied' && (
               <button
-                onClick={onRequestPermission}
-                className="px-3.5 py-2 rounded-full bg-[#013d35] text-[#a6e75b] text-[11px] font-black shrink-0 flex items-center gap-1 cursor-pointer"
+                disabled={enabling}
+                onClick={async () => {
+                  setEnabling(true);
+                  try { await onRequestPermission(); } finally { setEnabling(false); }
+                }}
+                className="px-3.5 py-2 rounded-full bg-[#013d35] text-[#a6e75b] text-[11px] font-black shrink-0 flex items-center gap-1 cursor-pointer disabled:opacity-75"
               >
-                <BellRing className="w-3.5 h-3.5" /> Enable
+                {enabling ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <BellRing className="w-3.5 h-3.5" />}
+                {enabling ? 'Enabling...' : 'Enable'}
               </button>
             )}
           </div>

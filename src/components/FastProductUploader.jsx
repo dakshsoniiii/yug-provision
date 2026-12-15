@@ -11,6 +11,7 @@ import {
   Sparkles,
   Download,
   ClipboardPaste,
+  Loader2,
 } from 'lucide-react';
 import { apiFetch, uploadFiles, uploadBase64Image } from '../api';
 import { QUICK_UNIT_PRESETS, suggestCategoryFromName } from '../utils/productVisuals';
@@ -61,6 +62,7 @@ export default function FastProductUploader({ adminPin, categories, onProductsAd
   // Mode 4: CSV Import
   const [csvPreview, setCsvPreview] = useState([]);
   const [savingCsv, setSavingCsv] = useState(false);
+  const [seedingPack, setSeedingPack] = useState(false);
 
   function showToast(msg) {
     setToast(msg);
@@ -319,12 +321,16 @@ export default function FastProductUploader({ adminPin, categories, onProductsAd
   }
 
   async function handleSeedStarterPack() {
+    setSeedingPack(true);
+    setError('');
     try {
       const res = await apiFetch('/admin/products/seed-pack', { method: 'POST', adminPin });
       showToast(`✨ Added ${res.inserted} Indian Kirana essentials!`);
       onProductsAdded();
     } catch (err) {
       setError(err.message);
+    } finally {
+      setSeedingPack(false);
     }
   }
 
@@ -569,7 +575,7 @@ export default function FastProductUploader({ adminPin, categories, onProductsAd
                   <img src={single.image_url} alt="Preview" className="h-full object-contain" />
                 ) : (
                   <>
-                    <Upload className="w-7 h-7 text-emerald-600 mb-2" />
+                    {uploadingImg ? <Loader2 className="w-7 h-7 text-emerald-600 mb-2 animate-spin" /> : <Upload className="w-7 h-7 text-emerald-600 mb-2" />}
                     <span className="text-xs font-bold text-slate-700">
                       {uploadingImg ? 'Uploading...' : 'Click, Drop Photo, or Ctrl+V'}
                     </span>
@@ -607,9 +613,9 @@ export default function FastProductUploader({ adminPin, categories, onProductsAd
             <button
               type="submit"
               disabled={savingSingle}
-              className="px-6 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-sm shadow-lg shadow-emerald-600/20 cursor-pointer flex items-center gap-2"
+              className="px-6 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-sm shadow-lg shadow-emerald-600/20 cursor-pointer flex items-center gap-2 disabled:opacity-75"
             >
-              <Plus className="w-4 h-4" />
+              {savingSingle ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
               {savingSingle ? 'Saving...' : 'Save & Add Next Product'}
             </button>
           </div>
@@ -634,8 +640,9 @@ export default function FastProductUploader({ adminPin, categories, onProductsAd
               <button
                 onClick={handleSaveGrid}
                 disabled={savingGrid}
-                className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold shadow-md cursor-pointer"
+                className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold shadow-md cursor-pointer disabled:opacity-75 inline-flex items-center gap-1.5"
               >
+                {savingGrid && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                 {savingGrid ? 'Saving...' : '⚡ Save All Rows'}
               </button>
             </div>
@@ -750,8 +757,9 @@ export default function FastProductUploader({ adminPin, categories, onProductsAd
               <button
                 onClick={handlePublishPhotos}
                 disabled={savingPhotos}
-                className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold shadow-md cursor-pointer"
+                className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold shadow-md cursor-pointer disabled:opacity-75 inline-flex items-center gap-1.5"
               >
+                {savingPhotos && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                 {savingPhotos ? 'Publishing...' : `Publish ${photoItems.length} Photo Products`}
               </button>
             )}
@@ -765,7 +773,7 @@ export default function FastProductUploader({ adminPin, categories, onProductsAd
             }}
             className="flex flex-col items-center justify-center p-8 border-2 border-dashed border-emerald-300 bg-emerald-50/40 hover:bg-emerald-50 rounded-2xl cursor-pointer transition text-center"
           >
-            <Images className="w-10 h-10 text-emerald-600 mb-2" />
+            {uploadingMulti ? <Loader2 className="w-10 h-10 text-emerald-600 mb-2 animate-spin" /> : <Images className="w-10 h-10 text-emerald-600 mb-2" />}
             <span className="font-bold text-sm text-slate-800">
               {uploadingMulti ? 'Uploading photos...' : 'Click or Drag & Drop Multiple Product Photos Here'}
             </span>
@@ -848,8 +856,9 @@ export default function FastProductUploader({ adminPin, categories, onProductsAd
                   <button
                     onClick={handleImportCsv}
                     disabled={savingCsv}
-                    className="px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-extrabold cursor-pointer"
+                    className="px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-extrabold cursor-pointer disabled:opacity-75 inline-flex items-center gap-1.5"
                   >
+                    {savingCsv && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                     {savingCsv ? 'Importing...' : `Import ${csvPreview.length} Products`}
                   </button>
                 </div>
@@ -877,9 +886,11 @@ export default function FastProductUploader({ adminPin, categories, onProductsAd
             </div>
             <button
               onClick={handleSeedStarterPack}
-              className="w-full py-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-sm cursor-pointer shadow-md"
+              disabled={seedingPack}
+              className="w-full py-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-sm cursor-pointer shadow-md disabled:opacity-75 flex items-center justify-center gap-2"
             >
-              ✨ Load Missing Kirana Essentials Pack
+              {seedingPack && <Loader2 className="w-4 h-4 animate-spin" />}
+              {seedingPack ? 'Loading Starter Pack...' : '✨ Load Missing Kirana Essentials Pack'}
             </button>
           </div>
         </div>

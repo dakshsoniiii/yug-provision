@@ -18,6 +18,7 @@ import {
   TrendingUp,
   Mail,
   Megaphone,
+  Loader2,
 } from 'lucide-react';
 import { apiFetch } from '../api';
 import FastProductUploader from './FastProductUploader';
@@ -52,6 +53,16 @@ export default function AdminPanel({ settings, categories, areas, coupons, onBac
   const [statusMsg, setStatusMsg] = useState('');
   const [pendingWaAlert, setPendingWaAlert] = useState(null);
   const [parchhiBills, setParchhiBills] = useState({});
+  const [busyKey, setBusyKey] = useState('');
+
+  async function withBusy(key, fn) {
+    setBusyKey(key);
+    try {
+      return await fn();
+    } finally {
+      setBusyKey((cur) => (cur === key ? '' : cur));
+    }
+  }
 
   const loadAdminData = useCallback(async (activePin) => {
     if (!activePin) return;
@@ -90,13 +101,15 @@ export default function AdminPanel({ settings, categories, areas, coupons, onBac
   async function handleLogin(e) {
     e.preventDefault();
     setAuthError('');
-    try {
-      await apiFetch('/admin/login', { method: 'POST', body: { pin: pinInput } });
-      sessionStorage.setItem('yug_admin_pin', pinInput);
-      setPin(pinInput);
-    } catch (err) {
-      setAuthError(err.message);
-    }
+    await withBusy('login', async () => {
+      try {
+        await apiFetch('/admin/login', { method: 'POST', body: { pin: pinInput } });
+        sessionStorage.setItem('yug_admin_pin', pinInput);
+        setPin(pinInput);
+      } catch (err) {
+        setAuthError(err.message);
+      }
+    });
   }
 
   function flash(msg) {
@@ -105,132 +118,154 @@ export default function AdminPanel({ settings, categories, areas, coupons, onBac
   }
 
   async function handleToggleStoreOpen() {
-    const nextVal = settings.store_open === '0' ? '1' : '0';
-    await apiFetch('/admin/settings', {
-      method: 'PUT',
-      adminPin: pin,
-      body: { store_open: nextVal },
+    await withBusy('store-toggle', async () => {
+      const nextVal = settings.store_open === '0' ? '1' : '0';
+      await apiFetch('/admin/settings', {
+        method: 'PUT',
+        adminPin: pin,
+        body: { store_open: nextVal },
+      });
+      onRefreshStore();
+      flash(nextVal === '1' ? 'Store is now OPEN' : 'Store marked CLOSED');
     });
-    onRefreshStore();
-    flash(nextVal === '1' ? 'Store is now OPEN' : 'Store marked CLOSED');
   }
 
-  async function handleOrderUpdate(orderId, patch) {
-    const updated = await apiFetch(`/admin/orders/${orderId}`, {
-      method: 'PATCH',
-      adminPin: pin,
-      body: patch,
-    });
-    setOrders((prev) => prev.map((o) => (o.id === orderId ? updated : o)));
-    loadAdminData(pin);
-    if (updated.wa_notification) {
-      if (updated.wa_notification.autoDispatched) {
-        flash(`Order #${updated.order_number} updated & WhatsApp sent automatically!`);
+  async function handleOrderUpdate(orderId, patch, actionKey = '') {
+    await withBusy(actionKey || `order-${orderId}`, async () => {
+      const updated = await apiFetch(`/admin/orders/${orderId}`, {
+        method: 'PATCH',
+        adminPin: pin,
+        body: patch,
+      });
+      setOrders((prev) => prev.map((o) => (o.id === orderId ? updated : o)));
+      loadAdminData(pin);
+      if (updated.wa_notification) {
+        if (updated.wa_notification.autoDispatched) {
+          flash(`Order #${updated.order_number} updated & WhatsApp sent automatically!`);
+        } else {
+          setPendingWaAlert({
+            orderNumber: updated.order_number,
+            customerName: updated.customer_name,
+            ...updated.wa_notification,
+          });
+          flash(`Order #${updated.order_number} updated! Tap WhatsApp Alert below to notify.`);
+        }
       } else {
-        setPendingWaAlert({
-          orderNumber: updated.order_number,
-          customerName: updated.customer_name,
-          ...updated.wa_notification,
-        });
-        flash(`Order #${updated.order_number} updated! Tap WhatsApp Alert below to notify.`);
+        flash(`Order #${updated.order_number} updated!`);
       }
-    } else {
-      flash(`Order #${updated.order_number} updated!`);
-    }
+    });
   }
 
-  async function handleInlineProductPatch(id, patch) {
-    const updated = await apiFetch(`/admin/products/${id}`, {
-      method: 'PATCH',
-      adminPin: pin,
-      body: patch,
+  async function handleInlineProductPatch(id, patch, actionKey = '') {
+    await withBusy(actionKey || `prod-${id}`, async () => {
+      const updated = await apiFetch(`/admin/products/${id}`, {
+        method: 'PATCH',
+        adminPin: pin,
+        body: patch,
+      });
+      setAdminProducts((prev) => prev.map((p) => (p.id === id ? updated : p)));
+      onRefreshStore();
+      flash(`Updated ${updated.name}`);
     });
-    setAdminProducts((prev) => prev.map((p) => (p.id === id ? updated : p)));
-    onRefreshStore();
-    flash(`Updated ${updated.name}`);
   }
 
-  async function handleBulkAdjust(payload, msg) {
-    const res = await apiFetch('/admin/products/bulk-adjust', {
-      method: 'POST',
-      adminPin: pin,
-      body: payload,
+  async function handleBulkAdjust(payload, msg, actionKey = 'bulk-adjust') {
+    await withBusy(actionKey, async () => {
+      const res = await apiFetch('/admin/products/bulk-adjust', {
+        method: 'POST',
+        adminPin: pin,
+        body: payload,
+      });
+      await loadAdminData(pin);
+      onRefreshStore();
+      flash(`${msg} (${res.updated} products updated)`);
     });
-    await loadAdminData(pin);
-    onRefreshStore();
-    flash(`${msg} (${res.updated} products updated)`);
   }
 
   async function handleDeleteProduct(id, name) {
     if (!window.confirm(`Delete "${name}"?`)) return;
-    await apiFetch(`/admin/products/${id}`, { method: 'DELETE', adminPin: pin });
-    setAdminProducts((prev) => prev.filter((p) => p.id !== id));
-    setSelectedProdIds((prev) => prev.filter((x) => x !== id));
-    onRefreshStore();
-    loadAdminData(pin);
-    flash(`Deleted ${name}`);
+    await withBusy(`prod-del-${id}`, async () => {
+      await apiFetch(`/admin/products/${id}`, { method: 'DELETE', adminPin: pin });
+      setAdminProducts((prev) => prev.filter((p) => p.id !== id));
+      setSelectedProdIds((prev) => prev.filter((x) => x !== id));
+      onRefreshStore();
+      loadAdminData(pin);
+      flash(`Deleted ${name}`);
+    });
   }
 
   async function handleBulkDeleteProducts() {
     if (selectedProdIds.length === 0) return;
     if (!window.confirm(`Delete ${selectedProdIds.length} selected products permanently?`)) return;
-    await apiFetch('/admin/products/bulk-delete', {
-      method: 'POST',
-      adminPin: pin,
-      body: { ids: selectedProdIds },
+    await withBusy('bulk-delete-prods', async () => {
+      await apiFetch('/admin/products/bulk-delete', {
+        method: 'POST',
+        adminPin: pin,
+        body: { ids: selectedProdIds },
+      });
+      setSelectedProdIds([]);
+      await loadAdminData(pin);
+      onRefreshStore();
+      flash(`Deleted selected products`);
     });
-    setSelectedProdIds([]);
-    await loadAdminData(pin);
-    onRefreshStore();
-    flash(`Deleted selected products`);
   }
 
   async function handleDeleteOrder(id, orderNumber) {
     if (!window.confirm(`Delete order #${orderNumber}?`)) return;
-    await apiFetch(`/admin/orders/${id}`, { method: 'DELETE', adminPin: pin });
-    setOrders((prev) => prev.filter((o) => o.id !== id));
-    loadAdminData(pin);
-    flash(`Deleted order #${orderNumber}`);
+    await withBusy(`order-del-${id}`, async () => {
+      await apiFetch(`/admin/orders/${id}`, { method: 'DELETE', adminPin: pin });
+      setOrders((prev) => prev.filter((o) => o.id !== id));
+      loadAdminData(pin);
+      flash(`Deleted order #${orderNumber}`);
+    });
   }
 
   async function handleClearCancelledOrders() {
     if (!window.confirm('Delete all Cancelled orders?')) return;
-    const res = await apiFetch('/admin/orders/bulk-delete', {
-      method: 'POST',
-      adminPin: pin,
-      body: { status: 'Cancelled' },
+    await withBusy('clear-cancelled', async () => {
+      const res = await apiFetch('/admin/orders/bulk-delete', {
+        method: 'POST',
+        adminPin: pin,
+        body: { status: 'Cancelled' },
+      });
+      loadAdminData(pin);
+      flash(`Deleted ${res.deleted} cancelled orders`);
     });
-    loadAdminData(pin);
-    flash(`Deleted ${res.deleted} cancelled orders`);
   }
 
   async function handleSaveSettings(e) {
     e.preventDefault();
-    const payload = { ...settingsForm };
-    if (!payload.admin_pin) delete payload.admin_pin;
-    await apiFetch('/admin/settings', { method: 'PUT', adminPin: pin, body: payload });
-    if (payload.admin_pin) {
-      sessionStorage.setItem('yug_admin_pin', payload.admin_pin);
-      setPin(payload.admin_pin);
-    }
-    onRefreshStore();
-    flash('Store Settings Saved!');
+    await withBusy('save-settings', async () => {
+      const payload = { ...settingsForm };
+      if (!payload.admin_pin) delete payload.admin_pin;
+      await apiFetch('/admin/settings', { method: 'PUT', adminPin: pin, body: payload });
+      if (payload.admin_pin) {
+        sessionStorage.setItem('yug_admin_pin', payload.admin_pin);
+        setPin(payload.admin_pin);
+      }
+      onRefreshStore();
+      flash('Store Settings Saved!');
+    });
   }
 
   async function handleAddArea(e) {
     e.preventDefault();
-    await apiFetch('/admin/areas', { method: 'POST', adminPin: pin, body: newArea });
-    setNewArea({ name: '', eta: '20-30 mins', fee: '10', min_order: '99' });
-    onRefreshStore();
-    flash('Delivery area added!');
+    await withBusy('add-area', async () => {
+      await apiFetch('/admin/areas', { method: 'POST', adminPin: pin, body: newArea });
+      setNewArea({ name: '', eta: '20-30 mins', fee: '10', min_order: '99' });
+      onRefreshStore();
+      flash('Delivery area added!');
+    });
   }
 
   async function handleAddCoupon(e) {
     e.preventDefault();
-    await apiFetch('/admin/coupons', { method: 'POST', adminPin: pin, body: newCoupon });
-    setNewCoupon({ code: '', type: 'flat', value: '', min_order: '299', description: '' });
-    onRefreshStore();
-    flash('Coupon created!');
+    await withBusy('add-coupon', async () => {
+      await apiFetch('/admin/coupons', { method: 'POST', adminPin: pin, body: newCoupon });
+      setNewCoupon({ code: '', type: 'flat', value: '', min_order: '299', description: '' });
+      onRefreshStore();
+      flash('Coupon created!');
+    });
   }
 
   // PIN Lock Screen
@@ -267,9 +302,11 @@ export default function AdminPanel({ settings, categories, areas, coupons, onBac
             />
             <button
               type="submit"
-              className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-sm cursor-pointer shadow-lg shadow-emerald-600/20"
+              disabled={busyKey === 'login'}
+              className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-sm cursor-pointer shadow-lg shadow-emerald-600/20 disabled:opacity-75 flex items-center justify-center gap-2"
             >
-              Unlock Store OS
+              {busyKey === 'login' && <Loader2 className="w-4 h-4 animate-spin" />}
+              {busyKey === 'login' ? 'Unlocking...' : 'Unlock Store OS'}
             </button>
           </form>
 
@@ -331,21 +368,23 @@ export default function AdminPanel({ settings, categories, areas, coupons, onBac
             )}
             <button
               onClick={handleToggleStoreOpen}
-              className={`px-3 py-1.5 rounded-xl text-xs font-extrabold flex items-center gap-1.5 cursor-pointer ${
+              disabled={busyKey === 'store-toggle'}
+              className={`px-3 py-1.5 rounded-xl text-xs font-extrabold flex items-center gap-1.5 cursor-pointer disabled:opacity-75 ${
                 settings.store_open !== '0'
                   ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
                   : 'bg-rose-600 hover:bg-rose-700 text-white'
               }`}
             >
-              <Power className="w-3.5 h-3.5" />
-              {settings.store_open !== '0' ? 'Store OPEN' : 'Store CLOSED'}
+              {busyKey === 'store-toggle' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Power className="w-3.5 h-3.5" />}
+              {busyKey === 'store-toggle' ? 'Updating...' : settings.store_open !== '0' ? 'Store OPEN' : 'Store CLOSED'}
             </button>
             <button
-              onClick={() => loadAdminData(pin)}
-              className="p-2 rounded-xl bg-white/10 hover:bg-white/20 cursor-pointer"
+              onClick={() => withBusy('refresh', () => loadAdminData(pin))}
+              disabled={busyKey === 'refresh'}
+              className="p-2 rounded-xl bg-white/10 hover:bg-white/20 cursor-pointer disabled:opacity-75"
               title="Refresh"
             >
-              <RefreshCw className="w-4 h-4" />
+              <RefreshCw className={`w-4 h-4 ${busyKey === 'refresh' ? 'animate-spin' : ''}`} />
             </button>
             <button
               onClick={() => {
@@ -481,9 +520,11 @@ export default function AdminPanel({ settings, categories, areas, coupons, onBac
               {orders.some((o) => o.status === 'Cancelled') && (
                 <button
                   onClick={handleClearCancelledOrders}
-                  className="px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold flex items-center gap-1 cursor-pointer"
+                  disabled={busyKey === 'clear-cancelled'}
+                  className="px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold flex items-center gap-1 cursor-pointer disabled:opacity-70"
                 >
-                  <Trash2 className="w-3.5 h-3.5" /> Delete Cancelled Orders
+                  {busyKey === 'clear-cancelled' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
+                  {busyKey === 'clear-cancelled' ? 'Deleting...' : 'Delete Cancelled Orders'}
                 </button>
               )}
             </div>
@@ -561,13 +602,15 @@ export default function AdminPanel({ settings, categories, areas, coupons, onBac
                           />
                           <button
                             type="button"
+                            disabled={busyKey === `order-bill-${order.id}`}
                             onClick={() => {
                               const val = Number(parchhiBills[order.id] ?? order.total);
-                              if (val > 0) handleOrderUpdate(order.id, { total: val });
+                              if (val > 0) handleOrderUpdate(order.id, { total: val }, `order-bill-${order.id}`);
                             }}
-                            className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold cursor-pointer"
+                            className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold cursor-pointer disabled:opacity-75 inline-flex items-center gap-1.5"
                           >
-                            Save Bill &amp; Notify
+                            {busyKey === `order-bill-${order.id}` && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                            {busyKey === `order-bill-${order.id}` ? 'Saving...' : 'Save Bill & Notify'}
                           </button>
                         </div>
                       </div>
@@ -586,23 +629,43 @@ export default function AdminPanel({ settings, categories, areas, coupons, onBac
                       <div className="font-black text-base text-slate-900">Total: ₹{order.total}</div>
                       <div className="flex flex-wrap gap-1.5">
                         {order.status === 'Placed' && (
-                          <button onClick={() => handleOrderUpdate(order.id, { status: 'Packing' })} className="px-3 py-1.5 rounded-lg bg-amber-500 text-white text-xs font-bold cursor-pointer">
-                            Accept & Pack
+                          <button
+                            disabled={busyKey === `order-act-${order.id}`}
+                            onClick={() => handleOrderUpdate(order.id, { status: 'Packing' }, `order-act-${order.id}`)}
+                            className="px-3 py-1.5 rounded-lg bg-amber-500 text-white text-xs font-bold cursor-pointer disabled:opacity-75 inline-flex items-center gap-1"
+                          >
+                            {busyKey === `order-act-${order.id}` && <Loader2 className="w-3 h-3 animate-spin" />}
+                            {busyKey === `order-act-${order.id}` ? 'Updating...' : 'Accept & Pack'}
                           </button>
                         )}
                         {order.status === 'Packing' && order.fulfillment_type === 'pickup' && (
-                          <button onClick={() => handleOrderUpdate(order.id, { status: 'Ready for Pickup' })} className="px-3 py-1.5 rounded-lg bg-indigo-600 text-white text-xs font-bold cursor-pointer">
-                            Ready for Pickup
+                          <button
+                            disabled={busyKey === `order-act-${order.id}`}
+                            onClick={() => handleOrderUpdate(order.id, { status: 'Ready for Pickup' }, `order-act-${order.id}`)}
+                            className="px-3 py-1.5 rounded-lg bg-indigo-600 text-white text-xs font-bold cursor-pointer disabled:opacity-75 inline-flex items-center gap-1"
+                          >
+                            {busyKey === `order-act-${order.id}` && <Loader2 className="w-3 h-3 animate-spin" />}
+                            {busyKey === `order-act-${order.id}` ? 'Updating...' : 'Ready for Pickup'}
                           </button>
                         )}
                         {order.status === 'Packing' && order.fulfillment_type !== 'pickup' && (
-                          <button onClick={() => handleOrderUpdate(order.id, { status: 'Out for Delivery' })} className="px-3 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-bold cursor-pointer">
-                            Send Delivery
+                          <button
+                            disabled={busyKey === `order-act-${order.id}`}
+                            onClick={() => handleOrderUpdate(order.id, { status: 'Out for Delivery' }, `order-act-${order.id}`)}
+                            className="px-3 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-bold cursor-pointer disabled:opacity-75 inline-flex items-center gap-1"
+                          >
+                            {busyKey === `order-act-${order.id}` && <Loader2 className="w-3 h-3 animate-spin" />}
+                            {busyKey === `order-act-${order.id}` ? 'Updating...' : 'Send Delivery'}
                           </button>
                         )}
                         {(order.status === 'Out for Delivery' || order.status === 'Ready for Pickup') && (
-                          <button onClick={() => handleOrderUpdate(order.id, { status: 'Delivered', payment_status: 'Paid' })} className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold cursor-pointer">
-                            {order.fulfillment_type === 'pickup' ? 'Mark Picked Up' : 'Mark Delivered'}
+                          <button
+                            disabled={busyKey === `order-act-${order.id}`}
+                            onClick={() => handleOrderUpdate(order.id, { status: 'Delivered', payment_status: 'Paid' }, `order-act-${order.id}`)}
+                            className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold cursor-pointer disabled:opacity-75 inline-flex items-center gap-1"
+                          >
+                            {busyKey === `order-act-${order.id}` && <Loader2 className="w-3 h-3 animate-spin" />}
+                            {busyKey === `order-act-${order.id}` ? 'Saving...' : order.fulfillment_type === 'pickup' ? 'Mark Picked Up' : 'Mark Delivered'}
                           </button>
                         )}
                         <a
@@ -624,10 +687,11 @@ export default function AdminPanel({ settings, categories, areas, coupons, onBac
                         </button>
                         <button
                           onClick={() => handleDeleteOrder(order.id, order.order_number)}
-                          className="p-1.5 rounded-lg bg-rose-50 text-rose-600 hover:bg-rose-100 cursor-pointer"
+                          disabled={busyKey === `order-del-${order.id}`}
+                          className="p-1.5 rounded-lg bg-rose-50 text-rose-600 hover:bg-rose-100 cursor-pointer disabled:opacity-70"
                           title="Delete Order"
                         >
-                          <Trash2 className="w-4 h-4" />
+                          {busyKey === `order-del-${order.id}` ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
                         </button>
                       </div>
                     </div>
@@ -673,27 +737,35 @@ export default function AdminPanel({ settings, categories, areas, coupons, onBac
                 {selectedProdIds.length > 0 && (
                   <button
                     onClick={handleBulkDeleteProducts}
-                    className="px-3 py-1.5 rounded-lg bg-rose-600 text-white font-bold flex items-center gap-1 cursor-pointer"
+                    disabled={busyKey === 'bulk-delete-prods'}
+                    className="px-3 py-1.5 rounded-lg bg-rose-600 text-white font-bold flex items-center gap-1 cursor-pointer disabled:opacity-75"
                   >
-                    <Trash2 className="w-3.5 h-3.5" /> Delete Selected ({selectedProdIds.length})
+                    {busyKey === 'bulk-delete-prods' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
+                    {busyKey === 'bulk-delete-prods' ? 'Deleting...' : `Delete Selected (${selectedProdIds.length})`}
                   </button>
                 )}
                 <button
-                  onClick={() => handleBulkAdjust({ action: 'restock_low', stock_value: 50 }, 'Low-stock items restocked to 50')}
-                  className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white font-bold cursor-pointer"
+                  onClick={() => handleBulkAdjust({ action: 'restock_low', stock_value: 50 }, 'Low-stock items restocked to 50', 'bulk-restock')}
+                  disabled={busyKey === 'bulk-restock'}
+                  className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white font-bold cursor-pointer disabled:opacity-75 inline-flex items-center gap-1"
                 >
-                  Restock Low Items (→50)
+                  {busyKey === 'bulk-restock' && <Loader2 className="w-3 h-3 animate-spin" />}
+                  {busyKey === 'bulk-restock' ? 'Restocking...' : 'Restock Low Items (→50)'}
                 </button>
                 <button
-                  onClick={() => handleBulkAdjust({ action: 'price_percent', category_slug: catalogCat, percent: 5 }, 'Prices increased by 5%')}
-                  className="px-3 py-1.5 rounded-lg bg-white border border-slate-300 font-bold text-slate-700 cursor-pointer"
+                  onClick={() => handleBulkAdjust({ action: 'price_percent', category_slug: catalogCat, percent: 5 }, 'Prices increased by 5%', 'bulk-p5')}
+                  disabled={busyKey === 'bulk-p5'}
+                  className="px-3 py-1.5 rounded-lg bg-white border border-slate-300 font-bold text-slate-700 cursor-pointer disabled:opacity-75 inline-flex items-center gap-1"
                 >
+                  {busyKey === 'bulk-p5' && <Loader2 className="w-3 h-3 animate-spin" />}
                   Prices +5%
                 </button>
                 <button
-                  onClick={() => handleBulkAdjust({ action: 'price_percent', category_slug: catalogCat, percent: -5 }, 'Prices reduced by 5%')}
-                  className="px-3 py-1.5 rounded-lg bg-white border border-slate-300 font-bold text-slate-700 cursor-pointer"
+                  onClick={() => handleBulkAdjust({ action: 'price_percent', category_slug: catalogCat, percent: -5 }, 'Prices reduced by 5%', 'bulk-m5')}
+                  disabled={busyKey === 'bulk-m5'}
+                  className="px-3 py-1.5 rounded-lg bg-white border border-slate-300 font-bold text-slate-700 cursor-pointer disabled:opacity-75 inline-flex items-center gap-1"
                 >
+                  {busyKey === 'bulk-m5' && <Loader2 className="w-3 h-3 animate-spin" />}
                   Prices -5%
                 </button>
               </div>
@@ -782,20 +854,23 @@ export default function AdminPanel({ settings, categories, areas, coupons, onBac
                       </td>
                       <td className="p-2.5">
                         <button
-                          onClick={() => handleInlineProductPatch(p.id, { is_active: p.is_active ? 0 : 1 })}
-                          className={`px-2.5 py-1 rounded-full font-bold text-[10px] cursor-pointer ${
+                          onClick={() => handleInlineProductPatch(p.id, { is_active: p.is_active ? 0 : 1 }, `prod-act-${p.id}`)}
+                          disabled={busyKey === `prod-act-${p.id}`}
+                          className={`px-2.5 py-1 rounded-full font-bold text-[10px] cursor-pointer inline-flex items-center gap-1 disabled:opacity-70 ${
                             p.is_active ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-200 text-slate-500'
                           }`}
                         >
+                          {busyKey === `prod-act-${p.id}` && <Loader2 className="w-3 h-3 animate-spin" />}
                           {p.is_active ? 'Active' : 'Hidden'}
                         </button>
                       </td>
                       <td className="p-2.5 text-right">
                         <button
                           onClick={() => handleDeleteProduct(p.id, p.name)}
-                          className="p-1.5 text-slate-400 hover:text-rose-600 cursor-pointer"
+                          disabled={busyKey === `prod-del-${p.id}`}
+                          className="p-1.5 text-slate-400 hover:text-rose-600 cursor-pointer disabled:opacity-70"
                         >
-                          <Trash2 className="w-4 h-4" />
+                          {busyKey === `prod-del-${p.id}` ? <Loader2 className="w-4 h-4 animate-spin text-rose-500" /> : <Trash2 className="w-4 h-4" />}
                         </button>
                       </td>
                     </tr>
@@ -1010,8 +1085,13 @@ export default function AdminPanel({ settings, categories, areas, coupons, onBac
                 )}
               </div>
 
-              <button type="submit" className="w-full py-2.5 rounded-xl bg-emerald-600 text-white font-bold text-sm cursor-pointer">
-                Save Store Settings
+              <button
+                type="submit"
+                disabled={busyKey === 'save-settings'}
+                className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm cursor-pointer disabled:opacity-75 flex items-center justify-center gap-2"
+              >
+                {busyKey === 'save-settings' && <Loader2 className="w-4 h-4 animate-spin" />}
+                {busyKey === 'save-settings' ? 'Saving Settings...' : 'Save Store Settings'}
               </button>
             </form>
 
@@ -1021,14 +1101,26 @@ export default function AdminPanel({ settings, categories, areas, coupons, onBac
                 <form onSubmit={handleAddArea} className="grid grid-cols-4 gap-2 text-xs">
                   <input required placeholder="Area name" value={newArea.name} onChange={(e) => setNewArea({ ...newArea, name: e.target.value })} className="col-span-2 px-2.5 py-2 border border-slate-200 rounded-xl" />
                   <input placeholder="ETA" value={newArea.eta} onChange={(e) => setNewArea({ ...newArea, eta: e.target.value })} className="px-2.5 py-2 border border-slate-200 rounded-xl" />
-                  <button type="submit" className="bg-slate-900 text-white font-bold rounded-xl cursor-pointer">+ Add</button>
+                  <button
+                    type="submit"
+                    disabled={busyKey === 'add-area'}
+                    className="bg-slate-900 text-white font-bold rounded-xl cursor-pointer disabled:opacity-75 flex items-center justify-center gap-1"
+                  >
+                    {busyKey === 'add-area' && <Loader2 className="w-3 h-3 animate-spin" />}
+                    {busyKey === 'add-area' ? 'Adding...' : '+ Add'}
+                  </button>
                 </form>
                 <div className="divide-y divide-slate-100 max-h-44 overflow-y-auto text-xs">
                   {areas.map((a) => (
                     <div key={a.id} className="py-2 flex items-center justify-between">
                       <span><b>{a.name}</b> ({a.eta} • {a.fee === 0 ? 'Free' : `₹${a.fee}`})</span>
-                      <button onClick={async () => { await apiFetch(`/admin/areas/${a.id}`, { method: 'DELETE', adminPin: pin }); onRefreshStore(); }} className="text-rose-500 hover:underline cursor-pointer">
-                        Remove
+                      <button
+                        disabled={busyKey === `del-area-${a.id}`}
+                        onClick={() => withBusy(`del-area-${a.id}`, async () => { await apiFetch(`/admin/areas/${a.id}`, { method: 'DELETE', adminPin: pin }); onRefreshStore(); })}
+                        className="text-rose-500 hover:underline cursor-pointer disabled:opacity-70 inline-flex items-center gap-1"
+                      >
+                        {busyKey === `del-area-${a.id}` && <Loader2 className="w-3 h-3 animate-spin" />}
+                        {busyKey === `del-area-${a.id}` ? 'Removing...' : 'Remove'}
                       </button>
                     </div>
                   ))}
@@ -1041,7 +1133,14 @@ export default function AdminPanel({ settings, categories, areas, coupons, onBac
                   <input required placeholder="CODE" value={newCoupon.code} onChange={(e) => setNewCoupon({ ...newCoupon, code: e.target.value.toUpperCase() })} className="px-2.5 py-2 border border-slate-200 rounded-xl uppercase font-bold" />
                   <input required type="number" placeholder="₹ Off" value={newCoupon.value} onChange={(e) => setNewCoupon({ ...newCoupon, value: e.target.value })} className="px-2.5 py-2 border border-slate-200 rounded-xl" />
                   <input type="number" placeholder="Min ₹" value={newCoupon.min_order} onChange={(e) => setNewCoupon({ ...newCoupon, min_order: e.target.value })} className="px-2.5 py-2 border border-slate-200 rounded-xl" />
-                  <button type="submit" className="bg-emerald-600 text-white font-bold rounded-xl cursor-pointer">+ Create</button>
+                  <button
+                    type="submit"
+                    disabled={busyKey === 'add-coupon'}
+                    className="bg-emerald-600 text-white font-bold rounded-xl cursor-pointer disabled:opacity-75 flex items-center justify-center gap-1"
+                  >
+                    {busyKey === 'add-coupon' && <Loader2 className="w-3 h-3 animate-spin" />}
+                    {busyKey === 'add-coupon' ? 'Saving...' : '+ Create'}
+                  </button>
                 </form>
                 <div className="divide-y divide-slate-100 text-xs">
                   {coupons.map((cp) => (
@@ -1049,15 +1148,17 @@ export default function AdminPanel({ settings, categories, areas, coupons, onBac
                       <span><b>{cp.code}</b> — {cp.type === 'percent' ? `${cp.value}%` : `₹${cp.value}`} OFF (Min ₹{cp.min_order})</span>
                       <button
                         type="button"
-                        onClick={async () => {
+                        disabled={busyKey === `del-coupon-${cp.id}`}
+                        onClick={() => withBusy(`del-coupon-${cp.id}`, async () => {
                           if (!confirm(`Delete coupon ${cp.code}?`)) return;
                           await apiFetch(`/admin/coupons/${cp.id}`, { method: 'DELETE', adminPin: pin });
                           onRefreshStore();
-                        }}
-                        className="text-rose-600 hover:text-rose-800 font-bold inline-flex items-center gap-1 cursor-pointer shrink-0"
+                        })}
+                        className="text-rose-600 hover:text-rose-800 font-bold inline-flex items-center gap-1 cursor-pointer shrink-0 disabled:opacity-70"
                         title={`Delete ${cp.code}`}
                       >
-                        <Trash2 className="w-3.5 h-3.5" /> Delete
+                        {busyKey === `del-coupon-${cp.id}` ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
+                        {busyKey === `del-coupon-${cp.id}` ? 'Deleting...' : 'Delete'}
                       </button>
                     </div>
                   ))}

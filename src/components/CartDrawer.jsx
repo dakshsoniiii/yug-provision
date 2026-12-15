@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { X, Plus, Minus, Trash2, Tag, Truck, Sparkles, ArrowRight, ShoppingBag } from 'lucide-react';
+import { X, Plus, Minus, Trash2, Tag, Truck, Sparkles, ArrowRight, ShoppingBag, Loader2 } from 'lucide-react';
 import ProductThumb from './ProductThumb';
 import { apiFetch } from '../api';
 
@@ -191,9 +191,9 @@ export default function CartDrawer({
                 <button
                   onClick={() => handleApplyCoupon()}
                   disabled={applying}
-                  className="px-3.5 py-1.5 bg-slate-900 text-white text-xs font-bold rounded-lg hover:bg-slate-800 cursor-pointer disabled:opacity-50"
+                  className="px-3.5 py-1.5 bg-slate-900 text-white text-xs font-bold rounded-lg hover:bg-slate-800 cursor-pointer disabled:opacity-70 flex items-center justify-center gap-1.5 min-w-[68px]"
                 >
-                  {applying ? '...' : 'Apply'}
+                  {applying ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : 'Apply'}
                 </button>
               </div>
               {couponError && <p className="text-xs text-rose-600 mt-1.5">{couponError}</p>}

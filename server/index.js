@@ -16,12 +16,20 @@ const {
   dbGet,
   dbAll,
   dbRun,
+  dbBatch,
   withTransaction,
   getSetting,
   setSetting,
+  setSettingsBulk,
   getAllSettings,
 } = require('./db');
 const { seedDatabase, buildAutoVariants, buildSeoDescription } = require('./seed');
+const {
+  ensureVapidKeys,
+  savePushSubscription,
+  removePushSubscription,
+  dispatchWebPush,
+} = require('./push');
 
 const app = express();
 app.set('trust proxy', 1);
@@ -96,7 +104,7 @@ app.use(cors());
 app.use(
   compression({
     filter: (req, res) => {
-      if (req.path.includes('/notifications/stream')) return false;
+      if (req.path.includes('/notifications/stream') || req.path === '/api/events') return false;
       return compression.filter(req, res);
     },
   })
@@ -117,10 +125,22 @@ app.get('/api/health', (_req, res) => {
   });
 });
 
-// Simple Admin PIN check middleware
+// Simple Admin PIN check middleware (RAM-cached for instant admin actions)
+let adminPinCache = { value: null, expiresAt: 0 };
+const ADMIN_PIN_TTL_MS = 60_000;
+
+function invalidateAdminPinCache() {
+  adminPinCache = { value: null, expiresAt: 0 };
+}
+
 const requireAdmin = asyncHandler(async (req, res, next) => {
   const pin = req.headers['x-admin-pin'] || req.query.pin;
-  const savedPin = await getSetting('admin_pin', '1234');
+  const now = Date.now();
+  let savedPin = adminPinCache.value;
+  if (!savedPin || now >= adminPinCache.expiresAt) {
+    savedPin = await getSetting('admin_pin', '1234');
+    adminPinCache = { value: savedPin, expiresAt: now + ADMIN_PIN_TTL_MS };
+  }
   if (pin !== savedPin) {
     return res.status(401).json({ error: 'Invalid Admin PIN' });
   }
@@ -149,12 +169,37 @@ function getAuthToken(req) {
   return req.headers['x-user-token'] || '';
 }
 
+const SESSION_CACHE_TTL_MS = 30_000;
+const sessionCache = new Map();
+
+function invalidateSessionUserCache(userId, token) {
+  if (token) sessionCache.delete(token);
+  if (userId) {
+    for (const [k, v] of sessionCache.entries()) {
+      if (Number(v.user?.id) === Number(userId)) sessionCache.delete(k);
+    }
+  }
+}
+
 async function getSessionUser(req) {
   const token = getAuthToken(req);
   if (!token) return null;
-  const sess = await dbGet('SELECT user_id FROM user_sessions WHERE token = ?', token);
-  if (!sess) return null;
-  return (await dbGet('SELECT id, name, phone, email, avatar_url, created_at FROM users WHERE id = ?', sess.user_id)) || null;
+  const now = Date.now();
+  const cached = sessionCache.get(token);
+  if (cached && now < cached.expiresAt) {
+    return cached.user;
+  }
+  const user = await dbGet(
+    `SELECT u.id, u.name, u.phone, u.email, u.avatar_url, u.created_at
+     FROM user_sessions s
+     JOIN users u ON u.id = s.user_id
+     WHERE s.token = ?`,
+    token
+  );
+  if (!user) return null;
+  if (sessionCache.size > 500) sessionCache.clear();
+  sessionCache.set(token, { user, expiresAt: now + SESSION_CACHE_TTL_MS });
+  return user;
 }
 
 const requireUser = asyncHandler(async (req, res, next) => {
@@ -168,10 +213,17 @@ const requireUser = asyncHandler(async (req, res, next) => {
 
 async function attachOrderItems(orders) {
   if (!orders || orders.length === 0) return [];
-  const itemsList = await Promise.all(
-    orders.map((o) => dbAll('SELECT * FROM order_items WHERE order_id = ?', o.id))
-  );
-  return orders.map((o, idx) => ({ ...o, items: itemsList[idx] }));
+  const ids = orders.map((o) => Number(o.id)).filter((id) => Number.isFinite(id));
+  if (ids.length === 0) return orders.map((o) => ({ ...o, items: [] }));
+  const placeholders = ids.map(() => '?').join(', ');
+  const allItems = await dbAll(`SELECT * FROM order_items WHERE order_id IN (${placeholders})`, ...ids);
+  const byOrder = new Map();
+  for (const it of allItems) {
+    const list = byOrder.get(it.order_id);
+    if (list) list.push(it);
+    else byOrder.set(it.order_id, [it]);
+  }
+  return orders.map((o) => ({ ...o, items: byOrder.get(o.id) || [] }));
 }
 
 function safeJsonArray(raw) {
@@ -290,7 +342,10 @@ app.post(
   '/api/auth/logout',
   asyncHandler(async (req, res) => {
     const token = getAuthToken(req);
-    if (token) await dbRun('DELETE FROM user_sessions WHERE token = ?', token);
+    if (token) {
+      invalidateSessionUserCache(null, token);
+      await dbRun('DELETE FROM user_sessions WHERE token = ?', token);
+    }
     res.json({ ok: true });
   })
 );
@@ -351,8 +406,10 @@ async function deleteCustomerAccountData(userId) {
     );
     await tx.run('DELETE FROM user_addresses WHERE user_id = ?', userId);
     await tx.run('DELETE FROM user_sessions WHERE user_id = ?', userId);
+    await tx.run('DELETE FROM push_subscriptions WHERE user_id = ?', userId);
     await tx.run('DELETE FROM users WHERE id = ?', userId);
   });
+  invalidateSessionUserCache(userId);
 }
 
 app.delete(
@@ -420,6 +477,7 @@ app.put(
     if (new_password && String(new_password).length >= 4) {
       await dbRun('UPDATE users SET password_hash = ? WHERE id = ?', hashPassword(new_password), req.user.id);
     }
+    invalidateSessionUserCache(req.user.id);
 
     res.json(await getUserBundle(req.user.id));
   })
@@ -477,8 +535,11 @@ app.delete(
 const STORE_CACHE_TTL_MS = 20_000;
 let storeInitCache = { data: null, expiresAt: 0 };
 
-function invalidateStoreCache() {
+function invalidateStoreCache(broadcast = true) {
   storeInitCache = { data: null, expiresAt: 0 };
+  if (broadcast && typeof emitSseEvent === 'function') {
+    emitSseEvent({ userId: null, event: 'store_update', data: { ts: Date.now() } });
+  }
 }
 
 async function getStoreInitPayload() {
@@ -493,7 +554,7 @@ async function getStoreInitPayload() {
     dbAll('SELECT * FROM coupons WHERE is_active = 1 ORDER BY id ASC'),
     dbAll('SELECT * FROM products WHERE is_active = 1 ORDER BY is_featured DESC, id DESC'),
   ]);
-  const { admin_pin, ...publicSettings } = settings;
+  const { admin_pin, vapid_private_key, ...publicSettings } = settings;
   const payload = { settings: publicSettings, categories, areas, coupons, products };
   storeInitCache = { data: payload, expiresAt: now + STORE_CACHE_TTL_MS };
   return payload;
@@ -636,10 +697,10 @@ function formatIndianPhone(raw) {
   return `91${digits.slice(-10)}`;
 }
 
-async function buildWhatsAppMessage(order, eventType) {
-  const storeName = await getSetting('store_name', 'Yug Provision');
-  const upiId = await getSetting('upi_id', 'yugprovision@upi');
-  const storeAddr = await getSetting('address', 'Main Market, Jawahar Marg, Jobat');
+function buildWhatsAppMessageWithSettings(order, eventType, settings = {}) {
+  const storeName = settings.store_name || 'Yug Provision';
+  const upiId = settings.upi_id || 'yugprovision@upi';
+  const storeAddr = settings.address || 'Main Market, Jawahar Marg, Jobat';
   const isPickup = order.fulfillment_type === 'pickup';
 
   if (eventType === 'bill_ready') {
@@ -692,60 +753,73 @@ async function buildWhatsAppMessage(order, eventType) {
     .join('\n');
 }
 
-async function triggerWhatsAppAutomation(order, eventType) {
-  const message = await buildWhatsAppMessage(order, eventType);
+function triggerWhatsAppAutomationFast(order, eventType, settings = {}) {
+  const message = buildWhatsAppMessageWithSettings(order, eventType, settings);
   const phone91 = formatIndianPhone(order.customer_phone);
   const wa_link = `https://wa.me/${phone91}?text=${encodeURIComponent(message)}`;
 
-  const [mode, webhookUrl, cloudPhoneId, cloudToken] = await Promise.all([
-    getSetting('wa_auto_mode', 'popup'),
-    getSetting('wa_webhook_url', ''),
-    getSetting('wa_cloud_phone_id', ''),
-    getSetting('wa_cloud_token', ''),
-  ]);
-  let autoDispatched = false;
+  const mode = settings.wa_auto_mode || 'popup';
+  const webhookUrl = (settings.wa_webhook_url || '').trim();
+  const cloudPhoneId = (settings.wa_cloud_phone_id || '').trim();
+  const cloudToken = (settings.wa_cloud_token || '').trim();
 
-  try {
-    if (mode === 'cloud' && cloudPhoneId.trim() && cloudToken.trim()) {
-      const resp = await fetch(`https://graph.facebook.com/v20.0/${cloudPhoneId.trim()}/messages`, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${cloudToken.trim()}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          messaging_product: 'whatsapp',
-          to: phone91,
-          type: 'text',
-          text: { body: message },
-        }),
-      });
-      autoDispatched = resp.ok;
-    } else if (mode === 'webhook' && webhookUrl.trim()) {
-      const resp = await fetch(webhookUrl.trim(), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          phone: phone91,
-          message,
-          order_number: order.order_number,
-          status: order.status,
-          total: order.total,
-          event: eventType,
-        }),
-      });
-      autoDispatched = resp.ok;
-    }
-  } catch (err) {
-    console.warn('WhatsApp automation dispatch warning:', err.message);
+  // Fire remote webhook / Meta Cloud API asynchronously without blocking user/admin HTTP response
+  if ((mode === 'cloud' && cloudPhoneId && cloudToken) || (mode === 'webhook' && webhookUrl)) {
+    setImmediate(async () => {
+      try {
+        if (mode === 'cloud' && cloudPhoneId && cloudToken) {
+          await fetch(`https://graph.facebook.com/v20.0/${cloudPhoneId}/messages`, {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${cloudToken}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              messaging_product: 'whatsapp',
+              to: phone91,
+              type: 'text',
+              text: { body: message },
+            }),
+          });
+        } else if (mode === 'webhook' && webhookUrl) {
+          await fetch(webhookUrl, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              phone: phone91,
+              message,
+              order_number: order.order_number,
+              status: order.status,
+              total: order.total,
+              event: eventType,
+            }),
+          });
+        }
+      } catch (err) {
+        console.warn('WhatsApp automation async warning:', err.message);
+      }
+    });
   }
 
-  return { wa_link, wa_message: message, phone: phone91, autoDispatched, eventType };
+  return { wa_link, wa_message: message, phone: phone91, autoDispatched: mode !== 'popup', eventType };
 }
 
-// ==================== IN-HOUSE REAL-TIME NOTIFICATION HUB ====================
+// ==================== IN-HOUSE REAL-TIME NOTIFICATION & LIVE SYNC HUB ====================
 
 const sseClients = new Set();
+
+function emitSseEvent({ userId = null, event, data }) {
+  const payload = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+  for (const client of sseClients) {
+    if (userId === null || (client.userId && Number(client.userId) === Number(userId))) {
+      try {
+        client.res.write(payload);
+      } catch (_) {
+        sseClients.delete(client);
+      }
+    }
+  }
+}
 
 async function createAndPushNotification({
   user_id = null,
@@ -756,6 +830,7 @@ async function createAndPushNotification({
   cta_label = '',
   cta_action = 'home',
   order_id = null,
+  skipWaitPush = true,
 }) {
   const info = await dbRun(
     `INSERT INTO notifications (user_id, title, message, type, image_url, cta_label, cta_action, order_id)
@@ -770,57 +845,98 @@ async function createAndPushNotification({
     order_id
   );
 
-  const notif = await dbGet('SELECT * FROM notifications WHERE id = ?', info.lastInsertRowid);
-  const payload = `event: notification\ndata: ${JSON.stringify(notif)}\n\n`;
+  const notif = {
+    id: info.lastInsertRowid,
+    user_id,
+    title,
+    message,
+    type,
+    image_url: image_url || '',
+    cta_label: cta_label || '',
+    cta_action: cta_action || 'home',
+    order_id,
+    created_at: new Date().toISOString(),
+  };
 
-  for (const client of sseClients) {
-    if (user_id === null || (client.userId && Number(client.userId) === Number(user_id))) {
-      try {
-        client.res.write(payload);
-      } catch (_) {
-        sseClients.delete(client);
-      }
-    }
+  emitSseEvent({ userId: user_id, event: 'notification', data: notif });
+
+  if (skipWaitPush) {
+    setImmediate(() => dispatchWebPush({ userId: user_id, notif }));
+  } else {
+    await dispatchWebPush({ userId: user_id, notif });
   }
   return notif;
 }
 
-// SSE Live Notification Stream
+// Web Push VAPID public key & subscription endpoints (100% Free iOS/Android/Desktop Push)
 app.get(
-  '/api/notifications/stream',
-  asyncHandler(async (req, res) => {
-    const token = req.query.token || getAuthToken(req);
-    let userId = null;
-    if (token) {
-      const sess = await dbGet('SELECT user_id FROM user_sessions WHERE token = ?', token);
-      if (sess) userId = sess.user_id;
-    }
-
-    res.setHeader('Content-Type', 'text/event-stream');
-    res.setHeader('Cache-Control', 'no-cache');
-    res.setHeader('Connection', 'keep-alive');
-    res.setHeader('X-Accel-Buffering', 'no');
-    res.flushHeaders?.();
-    res.write(`event: connected\ndata: ${JSON.stringify({ ok: true, userId })}\n\n`);
-
-    const client = { res, userId };
-    sseClients.add(client);
-
-    const heartbeat = setInterval(() => {
-      try {
-        res.write(': ping\n\n');
-      } catch (_) {
-        clearInterval(heartbeat);
-        sseClients.delete(client);
-      }
-    }, 25000);
-
-    req.on('close', () => {
-      clearInterval(heartbeat);
-      sseClients.delete(client);
-    });
+  '/api/push/vapid-public-key',
+  asyncHandler(async (_req, res) => {
+    const publicKey = await ensureVapidKeys();
+    res.json({ publicKey });
   })
 );
+
+app.post(
+  '/api/push/subscribe',
+  asyncHandler(async (req, res) => {
+    const user = await getSessionUser(req);
+    const { subscription, viewer_key } = req.body || {};
+    await savePushSubscription({
+      subscription,
+      userId: user?.id || null,
+      viewerKey: String(viewer_key || (user ? `u:${user.id}` : '')),
+      userAgent: req.headers['user-agent'] || '',
+    });
+    res.json({ ok: true });
+  })
+);
+
+app.delete(
+  '/api/push/subscribe',
+  asyncHandler(async (req, res) => {
+    const { endpoint } = req.body || {};
+    await removePushSubscription(endpoint);
+    res.json({ ok: true });
+  })
+);
+
+// SSE Live Notification & Order/Store Sync Stream (/api/events + /api/notifications/stream)
+const handleSseStream = asyncHandler(async (req, res) => {
+  const token = req.query.token || getAuthToken(req);
+  let userId = null;
+  if (token) {
+    const sess = await dbGet('SELECT user_id FROM user_sessions WHERE token = ?', token);
+    if (sess) userId = sess.user_id;
+  }
+
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
+  res.flushHeaders?.();
+  res.write(`event: connected\ndata: ${JSON.stringify({ ok: true, userId, ts: Date.now() })}\n\n`);
+
+  const client = { res, userId };
+  sseClients.add(client);
+
+  const heartbeat = setInterval(() => {
+    try {
+      res.write(': ping\n\n');
+    } catch (_) {
+      clearInterval(heartbeat);
+      sseClients.delete(client);
+    }
+  }, 15000);
+
+  req.on('close', () => {
+    clearInterval(heartbeat);
+    sseClients.delete(client);
+  });
+});
+
+app.get('/api/notifications/stream', handleSseStream);
+app.get('/api/events', handleSseStream);
 
 // Fetch notifications for current customer/guest
 app.get(
@@ -858,14 +974,18 @@ app.post(
     const viewerKey = String(req.body.viewer_key || (user ? `u:${user.id}` : 'guest'));
     const { notification_id, all } = req.body;
     if (all) {
-      const ids = user
-        ? await dbAll('SELECT id FROM notifications WHERE user_id IS NULL OR user_id = ?', user.id)
-        : await dbAll('SELECT id FROM notifications WHERE user_id IS NULL');
-      await withTransaction(async (tx) => {
-        for (const row of ids) {
-          await tx.run('INSERT OR IGNORE INTO notification_reads (notification_id, viewer_key) VALUES (?, ?)', row.id, viewerKey);
-        }
-      });
+      if (user) {
+        await dbRun(
+          'INSERT OR IGNORE INTO notification_reads (notification_id, viewer_key) SELECT id, ? FROM notifications WHERE user_id IS NULL OR user_id = ?',
+          viewerKey,
+          user.id
+        );
+      } else {
+        await dbRun(
+          'INSERT OR IGNORE INTO notification_reads (notification_id, viewer_key) SELECT id, ? FROM notifications WHERE user_id IS NULL',
+          viewerKey
+        );
+      }
     } else if (notification_id) {
       await dbRun('INSERT OR IGNORE INTO notification_reads (notification_id, viewer_key) VALUES (?, ?)', notification_id, viewerKey);
     }
@@ -935,9 +1055,11 @@ app.post(
     } = req.body;
 
     const isPickup = fulfillment_type === 'pickup';
+    const storeData = await getStoreInitPayload();
+    const cachedSettings = storeData.settings || {};
     const finalArea = isPickup ? 'Self Store Pickup' : area;
     const finalAddress = isPickup
-      ? await getSetting('address', 'Main Market, Jawahar Marg, Jobat, MP 457990')
+      ? (cachedSettings.address || 'Main Market, Jawahar Marg, Jobat, MP 457990')
       : address;
 
     if (!customer_name || !customer_phone || !finalArea || !finalAddress) {
@@ -953,8 +1075,18 @@ app.post(
     const verifiedItems = [];
 
     if (!isParchhi) {
+      const prodMap = new Map((storeData.products || []).map((p) => [Number(p.id), p]));
+      const missingIds = items
+        .map((it) => Number(it.product_id || it.id))
+        .filter((id) => Number.isFinite(id) && !prodMap.has(id));
+      if (missingIds.length > 0) {
+        const ph = missingIds.map(() => '?').join(', ');
+        const extraRows = await dbAll(`SELECT * FROM products WHERE id IN (${ph})`, ...missingIds);
+        for (const r of extraRows) prodMap.set(Number(r.id), r);
+      }
+
       for (const item of items) {
-        const prod = await dbGet('SELECT * FROM products WHERE id = ?', item.product_id || item.id);
+        const prod = prodMap.get(Number(item.product_id || item.id));
         const qty = Math.max(1, parseInt(item.qty, 10) || 1);
         if (prod) {
           let unitLabel = prod.unit;
@@ -985,9 +1117,9 @@ app.post(
       }
     }
 
-    const areaRow = await dbGet('SELECT * FROM delivery_areas WHERE name = ?', finalArea);
-    const freeAbove = Number(await getSetting('free_delivery_above', '299'));
-    const defaultFee = Number(await getSetting('default_delivery_fee', '20'));
+    const areaRow = (storeData.areas || []).find((a) => a.name === finalArea);
+    const freeAbove = Number(cachedSettings.free_delivery_above || 299);
+    const defaultFee = Number(cachedSettings.default_delivery_fee || 20);
     let delivery_fee = isPickup ? 0 : areaRow ? Number(areaRow.fee) : defaultFee;
     if (!isPickup && !isParchhi && subtotal >= freeAbove) {
       delivery_fee = 0;
@@ -996,7 +1128,8 @@ app.post(
     let discount = 0;
     let validCoupon = '';
     if (coupon_code && !isParchhi) {
-      const coupon = await dbGet('SELECT * FROM coupons WHERE UPPER(code) = UPPER(?) AND is_active = 1', coupon_code.trim());
+      const codeUpper = coupon_code.trim().toUpperCase();
+      const coupon = (storeData.coupons || []).find((c) => String(c.code || '').toUpperCase() === codeUpper);
       if (coupon && subtotal >= coupon.min_order) {
         discount = coupon.type === 'percent' ? Math.round((subtotal * coupon.value) / 100) : coupon.value;
         if (coupon.max_discount > 0) discount = Math.min(discount, coupon.max_discount);
@@ -1006,73 +1139,107 @@ app.post(
 
     const total = Math.max(0, subtotal - discount + delivery_fee);
     const orderNumber = `YP-${Math.floor(100000 + Math.random() * 900000)}`;
+    const finalSlot = delivery_slot || (isPickup ? 'Ready in 10-15 mins (Store Pickup)' : 'Express (20-30 mins)');
+    const finalPayMethod = payment_method || 'COD';
+    const finalPayStatus = finalPayMethod === 'UPI_NOW' ? 'Awaiting Verification' : 'Pending';
 
-    const orderId = await withTransaction(async (tx) => {
-      const info = await tx.run(
-        `INSERT INTO orders (
-          user_id, order_number, customer_name, customer_phone, area, address, landmark,
-          fulfillment_type, delivery_slot, payment_method, payment_status, subtotal, discount, delivery_fee,
-          total, coupon_code, notes, status, order_type, parchhi_text, parchhi_image
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Placed', ?, ?, ?)`,
-        req.user.id,
-        orderNumber,
-        customer_name.trim(),
-        customer_phone.trim(),
-        finalArea,
-        finalAddress.trim(),
-        landmark || '',
-        isPickup ? 'pickup' : 'delivery',
-        delivery_slot || (isPickup ? 'Ready in 10-15 mins (Store Pickup)' : 'Express (20-30 mins)'),
-        payment_method || 'COD',
-        payment_method === 'UPI_NOW' ? 'Awaiting Verification' : 'Pending',
-        subtotal,
-        discount,
-        delivery_fee,
-        total,
-        validCoupon,
-        notes || '',
-        isParchhi ? 'parchhi' : 'cart',
-        parchhi_text || '',
-        parchhi_image || ''
-      );
+    const insertOrderInfo = await dbRun(
+      `INSERT INTO orders (
+        user_id, order_number, customer_name, customer_phone, area, address, landmark,
+        fulfillment_type, delivery_slot, payment_method, payment_status, subtotal, discount, delivery_fee,
+        total, coupon_code, notes, status, order_type, parchhi_text, parchhi_image
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Placed', ?, ?, ?)`,
+      req.user.id,
+      orderNumber,
+      customer_name.trim(),
+      customer_phone.trim(),
+      finalArea,
+      finalAddress.trim(),
+      landmark || '',
+      isPickup ? 'pickup' : 'delivery',
+      finalSlot,
+      finalPayMethod,
+      finalPayStatus,
+      subtotal,
+      discount,
+      delivery_fee,
+      total,
+      validCoupon,
+      notes || '',
+      isParchhi ? 'parchhi' : 'cart',
+      parchhi_text || '',
+      parchhi_image || ''
+    );
+    const orderId = insertOrderInfo.lastInsertRowid;
 
-      const newOrderId = info.lastInsertRowid;
+    // Single Turso HTTP batch for order_items + stock update + cart clear!
+    const followBatch = [];
+    if (verifiedItems.length > 0) {
+      const rowPlaceholders = verifiedItems.map(() => '(?, ?, ?, ?, ?, ?, ?, ?)').join(', ');
+      const itemArgs = [];
       for (const vi of verifiedItems) {
-        await tx.run(
-          `INSERT INTO order_items (order_id, product_id, product_name, unit, qty, price, mrp, image_url)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-          newOrderId,
-          vi.product_id,
-          vi.product_name,
-          vi.unit,
-          vi.qty,
-          vi.price,
-          vi.mrp,
-          vi.image_url
-        );
-        await tx.run('UPDATE products SET stock = MAX(0, stock - ?) WHERE id = ?', vi.qty, vi.product_id);
+        itemArgs.push(orderId, vi.product_id, vi.product_name, vi.unit, vi.qty, vi.price, vi.mrp, vi.image_url);
+        followBatch.push({
+          sql: 'UPDATE products SET stock = MAX(0, stock - ?) WHERE id = ?',
+          args: [vi.qty, vi.product_id],
+        });
       }
-      if (!isParchhi) {
-        await tx.run("UPDATE users SET cart_json = '[]' WHERE id = ?", req.user.id);
-      }
-      return newOrderId;
-    });
-    if (!isParchhi) invalidateStoreCache();
+      followBatch.unshift({
+        sql: `INSERT INTO order_items (order_id, product_id, product_name, unit, qty, price, mrp, image_url) VALUES ${rowPlaceholders}`,
+        args: itemArgs,
+      });
+    }
+    if (!isParchhi) {
+      followBatch.push({ sql: "UPDATE users SET cart_json = '[]' WHERE id = ?", args: [req.user.id] });
+    }
+    if (followBatch.length > 0) {
+      await dbBatch(followBatch);
+    }
+    if (!isParchhi) invalidateStoreCache(false);
 
-    const createdOrder = await dbGet('SELECT * FROM orders WHERE id = ?', orderId);
-    const createdItems = await dbAll('SELECT * FROM order_items WHERE order_id = ?', orderId);
-    const wa_notification = await triggerWhatsAppAutomation(createdOrder, 'placed');
-
-    await createAndPushNotification({
+    const createdOrder = {
+      id: orderId,
       user_id: req.user.id,
-      title: `Order #${createdOrder.order_number} Placed!`,
-      message: isParchhi
-        ? 'Your Kirana Parchhi was received. We will update your bill amount shortly!'
-        : `Total ₹${createdOrder.total} • ${isPickup ? 'Self Store Pickup' : `Delivering to ${createdOrder.area}`}`,
-      type: 'order',
-      cta_label: 'Track Order',
-      cta_action: `track:${createdOrder.order_number}`,
-      order_id: createdOrder.id,
+      order_number: orderNumber,
+      customer_name: customer_name.trim(),
+      customer_phone: customer_phone.trim(),
+      area: finalArea,
+      address: finalAddress.trim(),
+      landmark: landmark || '',
+      fulfillment_type: isPickup ? 'pickup' : 'delivery',
+      delivery_slot: finalSlot,
+      payment_method: finalPayMethod,
+      payment_status: finalPayStatus,
+      payment_ref: '',
+      subtotal,
+      discount,
+      delivery_fee,
+      total,
+      coupon_code: validCoupon,
+      notes: notes || '',
+      status: 'Placed',
+      order_type: isParchhi ? 'parchhi' : 'cart',
+      parchhi_text: parchhi_text || '',
+      parchhi_image: parchhi_image || '',
+      created_at: new Date().toISOString(),
+    };
+    const createdItems = verifiedItems.map((vi, idx) => ({ id: idx + 1, order_id: orderId, ...vi }));
+    const wa_notification = triggerWhatsAppAutomationFast(createdOrder, 'placed', cachedSettings);
+
+    // Emit instant SSE update & reply immediately without waiting on remote push fanout!
+    emitSseEvent({ userId: req.user.id, event: 'order_update', data: { order: { ...createdOrder, items: createdItems } } });
+    setImmediate(() => {
+      createAndPushNotification({
+        user_id: req.user.id,
+        title: `Order #${createdOrder.order_number} Placed!`,
+        message: isParchhi
+          ? 'Your Kirana Parchhi was received. We will update your bill amount shortly!'
+          : `Total ₹${createdOrder.total} • ${isPickup ? 'Self Store Pickup' : `Delivering to ${createdOrder.area}`}`,
+        type: 'order',
+        cta_label: 'Track Order',
+        cta_action: `track:${createdOrder.order_number}`,
+        order_id: createdOrder.id,
+      }).catch(() => {});
     });
 
     res.status(201).json({ ...createdOrder, items: createdItems, wa_notification });
@@ -1112,14 +1279,17 @@ app.post(
     const items = await dbAll('SELECT * FROM order_items WHERE order_id = ?', id);
 
     if (updated.user_id) {
-      await createAndPushNotification({
-        user_id: updated.user_id,
-        title: `Payment Submitted for #${updated.order_number}`,
-        message: `₹${updated.total} UPI payment confirmation received. Thank you!`,
-        type: 'order',
-        cta_label: 'View Order',
-        cta_action: 'account',
-        order_id: updated.id,
+      emitSseEvent({ userId: updated.user_id, event: 'order_update', data: { order: { ...updated, items } } });
+      setImmediate(() => {
+        createAndPushNotification({
+          user_id: updated.user_id,
+          title: `Payment Submitted for #${updated.order_number}`,
+          message: `₹${updated.total} UPI payment confirmation received. Thank you!`,
+          type: 'order',
+          cta_label: 'View Order',
+          cta_action: 'account',
+          order_id: updated.id,
+        }).catch(() => {});
       });
     }
 
@@ -1262,52 +1432,58 @@ app.post(
       return res.status(400).json({ error: 'Provide an array of products' });
     }
 
-    const created = await withTransaction(async (tx) => {
-      const ids = [];
-      for (const p of products) {
-        if (!p.name || !String(p.name).trim()) continue;
-        const sellPrice = Number(p.price) || 0;
-        if (sellPrice <= 0) continue;
-        const mrpVal = Math.max(Number(p.mrp) || sellPrice, sellPrice);
-        const baseProd = {
-          name: String(p.name).trim(),
-          name_hi: p.name_hi ? String(p.name_hi).trim() : '',
-          category_slug: p.category_slug || 'atta-rice-dal',
-          brand: p.brand ? String(p.brand).trim() : '',
-          unit: p.unit ? String(p.unit).trim() : '1 pc',
-          mrp: mrpVal,
-          price: sellPrice,
-          description: p.description || '',
-        };
-        const finalVariants =
-          p.variants_json && String(p.variants_json) !== '[]'
-            ? String(p.variants_json)
-            : JSON.stringify(buildAutoVariants(baseProd));
+    const rows = [];
+    for (const p of products) {
+      if (!p.name || !String(p.name).trim()) continue;
+      const sellPrice = Number(p.price) || 0;
+      if (sellPrice <= 0) continue;
+      const mrpVal = Math.max(Number(p.mrp) || sellPrice, sellPrice);
+      const baseProd = {
+        name: String(p.name).trim(),
+        name_hi: p.name_hi ? String(p.name_hi).trim() : '',
+        category_slug: p.category_slug || 'atta-rice-dal',
+        brand: p.brand ? String(p.brand).trim() : '',
+        unit: p.unit ? String(p.unit).trim() : '1 pc',
+        mrp: mrpVal,
+        price: sellPrice,
+        description: p.description || '',
+      };
+      const finalVariants =
+        p.variants_json && String(p.variants_json) !== '[]'
+          ? String(p.variants_json)
+          : JSON.stringify(buildAutoVariants(baseProd));
 
-        const info = await tx.run(
-          `INSERT INTO products (name, name_hi, category_slug, brand, unit, mrp, price, stock, image_url, badge, is_featured, is_active, description, variants_json)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
-          baseProd.name,
-          baseProd.name_hi,
-          baseProd.category_slug,
-          baseProd.brand,
-          baseProd.unit,
-          baseProd.mrp,
-          baseProd.price,
-          p.stock !== undefined && p.stock !== '' ? parseInt(p.stock, 10) : 50,
-          p.image_url || '',
-          p.badge || '',
-          p.is_featured ? 1 : 0,
-          buildSeoDescription(baseProd),
-          finalVariants
-        );
-        ids.push(info.lastInsertRowid);
-      }
-      return ids;
-    });
+      rows.push([
+        baseProd.name,
+        baseProd.name_hi,
+        baseProd.category_slug,
+        baseProd.brand,
+        baseProd.unit,
+        baseProd.mrp,
+        baseProd.price,
+        p.stock !== undefined && p.stock !== '' ? parseInt(p.stock, 10) : 50,
+        p.image_url || '',
+        p.badge || '',
+        p.is_featured ? 1 : 0,
+        buildSeoDescription(baseProd),
+        finalVariants,
+      ]);
+    }
+
+    const statements = [];
+    const CHUNK = 30;
+    for (let i = 0; i < rows.length; i += CHUNK) {
+      const slice = rows.slice(i, i + CHUNK);
+      const ph = slice.map(() => '(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)').join(', ');
+      statements.push({
+        sql: `INSERT INTO products (name, name_hi, category_slug, brand, unit, mrp, price, stock, image_url, badge, is_featured, is_active, description, variants_json) VALUES ${ph}`,
+        args: slice.flat(),
+      });
+    }
+    if (statements.length > 0) await dbBatch(statements);
 
     invalidateStoreCache();
-    res.status(201).json({ inserted: created.length, ids: created });
+    res.status(201).json({ inserted: rows.length, ids: [] });
   })
 );
 
@@ -1371,15 +1547,12 @@ app.post(
   asyncHandler(async (req, res) => {
     const { ids } = req.body;
     if (!Array.isArray(ids) || ids.length === 0) return res.status(400).json({ error: 'Provide product ids' });
-    const deleted = await withTransaction(async (tx) => {
-      let count = 0;
-      for (const id of ids) {
-        count += (await tx.run('DELETE FROM products WHERE id = ?', id)).changes;
-      }
-      return count;
-    });
+    const cleanIds = ids.map(Number).filter((x) => Number.isFinite(x));
+    if (cleanIds.length === 0) return res.json({ deleted: 0 });
+    const ph = cleanIds.map(() => '?').join(', ');
+    const info = await dbRun(`DELETE FROM products WHERE id IN (${ph})`, ...cleanIds);
     invalidateStoreCache();
-    res.json({ deleted });
+    res.json({ deleted: info.changes });
   })
 );
 
@@ -1408,62 +1581,76 @@ app.patch(
   asyncHandler(async (req, res) => {
     const { id } = req.params;
     const { status, payment_status, total } = req.body;
-    const order = await dbGet('SELECT * FROM orders WHERE id = ?', id);
+    const [order, storeData] = await Promise.all([
+      dbGet('SELECT * FROM orders WHERE id = ?', id),
+      getStoreInitPayload(),
+    ]);
     if (!order) return res.status(404).json({ error: 'Order not found' });
 
-    await dbRun(
-      `UPDATE orders
-       SET status = COALESCE(?, status),
-           payment_status = COALESCE(?, payment_status),
-           total = COALESCE(?, total),
-           updated_at = datetime('now', '+5 hours', '+30 minutes')
-       WHERE id = ?`,
-      status || null,
-      payment_status || null,
-      total !== undefined ? Number(total) : null,
-      id
-    );
-
-    const [updated, items] = await Promise.all([
-      dbGet('SELECT * FROM orders WHERE id = ?', id),
+    const [, items] = await Promise.all([
+      dbRun(
+        `UPDATE orders
+         SET status = COALESCE(?, status),
+             payment_status = COALESCE(?, payment_status),
+             total = COALESCE(?, total),
+             updated_at = datetime('now', '+5 hours', '+30 minutes')
+         WHERE id = ?`,
+        status || null,
+        payment_status || null,
+        total !== undefined ? Number(total) : null,
+        id
+      ),
       dbAll('SELECT * FROM order_items WHERE order_id = ?', id),
     ]);
+
+    const updated = {
+      ...order,
+      status: status || order.status,
+      payment_status: payment_status || order.payment_status,
+      total: total !== undefined ? Number(total) : order.total,
+      updated_at: new Date().toISOString(),
+    };
 
     let eventType = 'status';
     if (total !== undefined && Number(total) > 0 && Number(total) !== Number(order.total)) {
       eventType = 'bill_ready';
     }
-    const wa_notification = await triggerWhatsAppAutomation(updated, eventType);
+    const wa_notification = triggerWhatsAppAutomationFast(updated, eventType, storeData.settings || {});
 
     if (updated.user_id) {
-      if (eventType === 'bill_ready') {
-        await createAndPushNotification({
-          user_id: updated.user_id,
-          title: `Bill Ready: ₹${updated.total} (#${updated.order_number})`,
-          message: `Your Kirana Parchhi bill is ready! Tap Pay Now to pay ₹${updated.total} via UPI.`,
-          type: 'bill_ready',
-          cta_label: `Pay ₹${updated.total} Now`,
-          cta_action: `pay:${updated.id}`,
-          order_id: updated.id,
-        });
-      } else if (status && status !== order.status) {
-        const statusMsgMap = {
-          Packing: `Order #${updated.order_number} accepted! Our team is packing your items.`,
-          'Ready for Pickup': `Order #${updated.order_number} is packed & ready for pickup at Yug Provision counter!`,
-          'Out for Delivery': `Order #${updated.order_number} is out for delivery to ${updated.area}!`,
-          Delivered: `Order #${updated.order_number} delivered! Dhanyawad for shopping with Yug Provision.`,
-          Cancelled: `Order #${updated.order_number} has been cancelled.`,
-        };
-        await createAndPushNotification({
-          user_id: updated.user_id,
-          title: `Order #${updated.order_number}: ${updated.status}`,
-          message: statusMsgMap[updated.status] || `Your order status changed to ${updated.status}.`,
-          type: 'order',
-          cta_label: updated.total > 0 && updated.payment_status !== 'Paid' ? `Pay ₹${updated.total}` : 'Track Order',
-          cta_action: updated.total > 0 && updated.payment_status !== 'Paid' ? `pay:${updated.id}` : `track:${updated.order_number}`,
-          order_id: updated.id,
-        });
-      }
+      // Emit instant real-time order update via SSE so customer phone updates immediately!
+      emitSseEvent({ userId: updated.user_id, event: 'order_update', data: { order: { ...updated, items } } });
+
+      setImmediate(() => {
+        if (eventType === 'bill_ready') {
+          createAndPushNotification({
+            user_id: updated.user_id,
+            title: `Bill Ready: ₹${updated.total} (#${updated.order_number})`,
+            message: `Your Kirana Parchhi bill is ready! Tap Pay Now to pay ₹${updated.total} via UPI.`,
+            type: 'bill_ready',
+            cta_label: `Pay ₹${updated.total} Now`,
+            cta_action: `pay:${updated.id}`,
+            order_id: updated.id,
+          }).catch(() => {});
+        } else if (status && status !== order.status) {
+          const statusMsgMap = {
+            Packing: `Order #${updated.order_number} accepted! Our team is packing your items.`,
+            'Ready for Pickup': `Order #${updated.order_number} is packed & ready for pickup at Yug Provision counter!`,
+            'Out for Delivery': `Order #${updated.order_number} is out for delivery to ${updated.area}!`,
+            Delivered: `Order #${updated.order_number} delivered! Dhanyawad for shopping with Yug Provision.`,
+            Cancelled: `Order #${updated.order_number} has been cancelled.`,
+          };
+          createAndPushNotification({
+            user_id: updated.user_id,
+            title: `Order #${updated.order_number}: ${updated.status}`,
+            message: statusMsgMap[updated.status] || `Your order status changed to ${updated.status}.`,
+            type: 'order',
+            cta_label: updated.total > 0 && updated.payment_status !== 'Paid' ? `Pay ₹${updated.total}` : 'Track Order',
+            cta_action: updated.total > 0 && updated.payment_status !== 'Paid' ? `pay:${updated.id}` : `track:${updated.order_number}`,
+            order_id: updated.id,
+          }).catch(() => {});
+        }
+      });
     }
 
     res.json({ ...updated, items, wa_notification });
@@ -1491,14 +1678,11 @@ app.post(
       return res.json({ deleted: info.changes });
     }
     if (Array.isArray(ids) && ids.length > 0) {
-      const deleted = await withTransaction(async (tx) => {
-        let count = 0;
-        for (const id of ids) {
-          count += (await tx.run('DELETE FROM orders WHERE id = ?', id)).changes;
-        }
-        return count;
-      });
-      return res.json({ deleted });
+      const cleanIds = ids.map(Number).filter((x) => Number.isFinite(x));
+      if (cleanIds.length === 0) return res.json({ deleted: 0 });
+      const ph = cleanIds.map(() => '?').join(', ');
+      const info = await dbRun(`DELETE FROM orders WHERE id IN (${ph})`, ...cleanIds);
+      return res.json({ deleted: info.changes });
     }
     res.status(400).json({ error: 'Provide order ids or status' });
   })
@@ -1576,13 +1760,18 @@ app.put(
       'wa_auto_mode', 'wa_popup_on_update', 'wa_webhook_url', 'wa_cloud_phone_id', 'wa_cloud_token',
       'admin_pin',
     ];
+    const entries = [];
     for (const key of allowed) {
       if (req.body[key] !== undefined) {
-        await setSetting(key, req.body[key]);
+        entries.push([key, req.body[key]]);
       }
     }
+    if (entries.length > 0) {
+      await setSettingsBulk(entries);
+    }
+    invalidateAdminPinCache();
     invalidateStoreCache();
-    const { admin_pin, ...publicSettings } = await getAllSettings();
+    const { admin_pin, vapid_private_key, ...publicSettings } = await getAllSettings();
     res.json(publicSettings);
   })
 );
@@ -1867,6 +2056,7 @@ app.use((err, _req, res, _next) => {
 
 async function startServer() {
   await initDatabase();
+  await ensureVapidKeys().catch((e) => console.warn('VAPID init warning:', e.message));
   await seedDatabase(false);
   await getStoreInitPayload().catch(() => {});
   app.listen(PORT, () => {

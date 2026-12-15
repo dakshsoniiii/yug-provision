@@ -13,6 +13,7 @@ import {
   FileText,
   MessageCircle,
   UserCheck,
+  Loader2,
 } from 'lucide-react';
 import { apiFetch, uploadFiles } from '../api';
 
@@ -258,9 +259,10 @@ export default function AccountView({
                   setDeletingAccount(false);
                 }
               }}
-              className="px-3.5 py-2 rounded-xl border border-rose-200 hover:bg-rose-600 hover:text-white text-rose-700 text-xs font-extrabold flex items-center gap-1.5 cursor-pointer transition disabled:opacity-50"
+              className="px-3.5 py-2 rounded-xl border border-rose-200 hover:bg-rose-600 hover:text-white text-rose-700 text-xs font-extrabold flex items-center gap-1.5 cursor-pointer transition disabled:opacity-70"
             >
-              <Trash2 className="w-3.5 h-3.5" /> {deletingAccount ? 'Deleting...' : 'Delete My Account'}
+              {deletingAccount ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
+              {deletingAccount ? 'Deleting...' : 'Delete My Account'}
             </button>
           </div>
         </div>
@@ -317,8 +319,9 @@ export default function AccountView({
               <button
                 type="submit"
                 disabled={savingProfile}
-                className="px-5 py-2 rounded-xl bg-[#ff5200] text-white font-extrabold cursor-pointer"
+                className="px-5 py-2 rounded-xl bg-[#ff5200] text-white font-extrabold cursor-pointer disabled:opacity-70 flex items-center gap-1.5"
               >
+                {savingProfile && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                 {savingProfile ? 'Saving...' : 'Save Changes'}
               </button>
             </div>

@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
-import { X, QrCode, CheckCircle2, Smartphone, Copy, Check } from 'lucide-react';
+import { X, QrCode, CheckCircle2, Copy, Check, Loader2 } from 'lucide-react';
 import QRCode from 'qrcode';
 import { apiFetch } from '../api';
+import UpiPaymentApps, { buildUpiQuery } from './UpiPaymentApps';
 
 export default function PayOrderModal({ open, onClose, order, settings, onPaymentSuccess }) {
   const [qrUrl, setQrUrl] = useState('');
@@ -12,7 +13,7 @@ export default function PayOrderModal({ open, onClose, order, settings, onPaymen
 
   const upiId = settings.upi_id || 'yugprovision@upi';
   const upiLink = order
-    ? `upi://pay?pa=${encodeURIComponent(upiId)}&pn=${encodeURIComponent(settings.store_name || 'Yug Provision')}&am=${order.total}&cu=INR&tn=${encodeURIComponent(order.order_number)}`
+    ? `upi://pay?${buildUpiQuery({ upiId, storeName: settings.store_name || 'Yug Provision', amount: order.total, orderNumber: order.order_number })}`
     : '';
 
   useEffect(() => {
@@ -90,12 +91,13 @@ export default function PayOrderModal({ open, onClose, order, settings, onPaymen
             </div>
           </div>
 
-          <a
-            href={upiLink}
-            className="w-full py-3 rounded-full bg-[#a6e75b] hover:bg-[#95db45] text-[#013d35] font-black text-sm flex items-center justify-center gap-2 shadow-sm"
-          >
-            <Smartphone className="w-4 h-4" /> Open UPI App &amp; Pay ₹{order.total}
-          </a>
+          <UpiPaymentApps
+            upiId={upiId}
+            storeName={settings.store_name || 'Yug Provision'}
+            amount={order.total}
+            orderNumber={order.order_number}
+            compact
+          />
 
           <div className="text-left space-y-1.5 pt-1 border-t border-slate-100">
             <label className="block text-xs font-bold text-slate-600">
@@ -112,10 +114,19 @@ export default function PayOrderModal({ open, onClose, order, settings, onPaymen
           <button
             type="submit"
             disabled={submitting}
-            className="w-full py-3 rounded-full bg-[#013d35] hover:bg-[#012d27] text-white font-black text-sm flex items-center justify-center gap-2 cursor-pointer"
+            className="w-full py-3 rounded-full bg-[#013d35] hover:bg-[#012d27] text-white font-black text-sm flex items-center justify-center gap-2 cursor-pointer disabled:opacity-75"
           >
-            <CheckCircle2 className="w-4 h-4 text-[#a6e75b]" />
-            {submitting ? 'Confirming...' : 'I Have Paid — Confirm Payment'}
+            {submitting ? (
+              <>
+                <Loader2 className="w-4 h-4 animate-spin text-[#a6e75b]" />
+                Confirming Payment...
+              </>
+            ) : (
+              <>
+                <CheckCircle2 className="w-4 h-4 text-[#a6e75b]" />
+                I Have Paid — Confirm Payment
+              </>
+            )}
           </button>
         </form>
       </div>

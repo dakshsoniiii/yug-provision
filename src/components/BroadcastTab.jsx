@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { Megaphone, Upload, Send, Trash2, CheckCircle2, Sparkles, Image as ImageIcon } from 'lucide-react';
+import { Megaphone, Upload, Send, Trash2, CheckCircle2, Sparkles, Image as ImageIcon, Loader2 } from 'lucide-react';
 import { apiFetch, uploadFiles, uploadBase64Image } from '../api';
 
 const PRESET_TEMPLATES = [
@@ -49,6 +49,7 @@ export default function BroadcastTab({ adminPin, categories }) {
   const [broadcasts, setBroadcasts] = useState([]);
   const [uploading, setUploading] = useState(false);
   const [sending, setSending] = useState(false);
+  const [deletingId, setDeletingId] = useState(null);
   const [toast, setToast] = useState('');
   const [err, setErr] = useState('');
 
@@ -122,8 +123,13 @@ export default function BroadcastTab({ adminPin, categories }) {
   }
 
   async function handleDelete(id) {
-    await apiFetch(`/admin/notifications/${id}`, { method: 'DELETE', adminPin });
-    setBroadcasts((prev) => prev.filter((b) => b.id !== id));
+    setDeletingId(id);
+    try {
+      await apiFetch(`/admin/notifications/${id}`, { method: 'DELETE', adminPin });
+      setBroadcasts((prev) => prev.filter((b) => b.id !== id));
+    } finally {
+      setDeletingId(null);
+    }
   }
 
   return (
@@ -216,7 +222,7 @@ export default function BroadcastTab({ adminPin, categories }) {
             <label className="font-bold text-slate-700 block">Event Poster / Offer Image (Optional — Drop, Upload, or Ctrl+V)</label>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <label className="flex items-center justify-center gap-2 p-3 border-2 border-dashed border-slate-300 hover:border-[#013d35] rounded-xl bg-slate-50 cursor-pointer font-bold text-slate-700">
-                <Upload className="w-4 h-4 text-[#013d35]" />
+                {uploading ? <Loader2 className="w-4 h-4 animate-spin text-[#013d35]" /> : <Upload className="w-4 h-4 text-[#013d35]" />}
                 {uploading ? 'Uploading...' : form.image_url ? 'Change Poster Image' : 'Upload Poster / Photo'}
                 <input type="file" accept="image/*" className="hidden" onChange={(e) => handleImageFile(e.target.files?.[0])} />
               </label>
@@ -262,10 +268,10 @@ export default function BroadcastTab({ adminPin, categories }) {
           <button
             type="submit"
             disabled={sending}
-            className="w-full py-3.5 rounded-full bg-[#013d35] hover:bg-[#012d27] text-[#a6e75b] font-black text-sm flex items-center justify-center gap-2 shadow-lg cursor-pointer"
+            className="w-full py-3.5 rounded-full bg-[#013d35] hover:bg-[#012d27] text-[#a6e75b] font-black text-sm flex items-center justify-center gap-2 shadow-lg cursor-pointer disabled:opacity-75"
           >
-            <Send className="w-4 h-4" />
-            {sending ? 'Sending...' : '🚀 Send to All Customers Now (1 Click)'}
+            {sending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+            {sending ? 'Broadcasting Live...' : '🚀 Send to All Customers Now (1 Click)'}
           </button>
         </form>
 
@@ -312,8 +318,12 @@ export default function BroadcastTab({ adminPin, categories }) {
                       <div className="text-[11px] text-slate-500 line-clamp-2">{b.message}</div>
                       <div className="text-[10px] text-slate-400 mt-0.5">{b.created_at}</div>
                     </div>
-                    <button onClick={() => handleDelete(b.id)} className="p-1 text-rose-500 hover:bg-rose-50 rounded cursor-pointer shrink-0">
-                      <Trash2 className="w-3.5 h-3.5" />
+                    <button
+                      onClick={() => handleDelete(b.id)}
+                      disabled={deletingId === b.id}
+                      className="p-1 text-rose-500 hover:bg-rose-50 rounded cursor-pointer shrink-0 disabled:opacity-60"
+                    >
+                      {deletingId === b.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
                     </button>
                   </div>
                 ))}

@@ -228,7 +228,7 @@ const STARTER_PRODUCTS = [
   // Pooja & Combos
   { name: 'Mangaldeep Sandalwood Agarbatti', name_hi: 'मंगलदीप अगरबत्ती', category_slug: 'pooja-festive', brand: 'Mangaldeep', unit: '100 sticks', mrp: 60, price: 50, stock: 70, badge: '', is_featured: 0 },
   { name: 'Pure Bhimseni Camphor (Kapoor)', name_hi: 'शुद्ध कपूर', category_slug: 'pooja-festive', brand: 'Yug Pooja', unit: '100 g', mrp: 140, price: 119, stock: 40, badge: '', is_featured: 0 },
-  { name: 'Jobat Monthly Family Rashan Combo (10 Items)', name_hi: 'मंथली फैमिली राशन कॉम्बो', category_slug: 'combos', brand: 'Yug Provision', unit: '1 Combo', mrp: 1499, price: 1249, stock: 20, image_url: '/images/rashan-combo.jpg', badge: 'Save ₹250', is_featured: 1, description: 'Includes 5kg Atta, 2kg Basmati Rice, 1kg Toor Dal, 1L Fortune Oil, 1kg Sugar, 1kg Tata Salt, 250g Tea, 500g Poha, 100g Haldi & Mirch.' },
+  { name: 'Jobat Monthly Family Rashan Combo (10 Items)', name_hi: 'मंथली फैमिली राशन कॉम्बो', category_slug: 'combos', brand: 'Yug Provision', unit: '1 Combo', mrp: 1499, price: 1249, stock: 20, image_url: 'https://res.cloudinary.com/dlrmxox6q/image/upload/f_auto,q_auto,w_500/v1797407139/yug-provision/site/site_rashan-combo.jpg', badge: 'Save ₹250', is_featured: 1, description: 'Includes 5kg Atta, 2kg Basmati Rice, 1kg Toor Dal, 1L Fortune Oil, 1kg Sugar, 1kg Tata Salt, 250g Tea, 500g Poha, 100g Haldi & Mirch.' },
 ];
 
 function buildAutoVariants(p) {
@@ -425,7 +425,7 @@ async function seedDatabase(forceProducts = false) {
         '🔥 Jobat Maha Bachat Sale — Up to 20% OFF!',
         'Use code JOBAT50 on orders ₹499+ & enjoy 15-20 min express delivery across Jobat.',
         'offer',
-        '/images/hero-tote.jpg',
+        'https://res.cloudinary.com/dlrmxox6q/image/upload/f_auto,q_auto,w_900/v1797407137/yug-provision/site/site_hero-tote.jpg',
         'Shop Offers',
         'shop'
       );
@@ -435,7 +435,7 @@ async function seedDatabase(forceProducts = false) {
         '📦 Monthly Family Rashan Combos Ready!',
         'Order multi-weight Atta, Dal, Oil & Daily Needs in 1 tap or send your Kirana Parchhi.',
         'event',
-        '/images/rashan-combo.jpg',
+        'https://res.cloudinary.com/dlrmxox6q/image/upload/f_auto,q_auto,w_500/v1797407139/yug-provision/site/site_rashan-combo.jpg',
         'Browse Categories',
         'categories'
       );

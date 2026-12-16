@@ -755,7 +755,7 @@ export default function Storefront({
 
                 <div className="md:col-span-5 flex justify-center md:justify-end relative">
                   <img
-                    src="/images/hero-tote.jpg"
+                    src="https://res.cloudinary.com/dlrmxox6q/image/upload/f_auto,q_auto,w_900/v1797407137/yug-provision/site/site_hero-tote.jpg"
                     alt="Yug Provision Fresh Grocery Tote"
                     className="w-64 sm:w-80 md:w-96 rounded-full object-contain mix-blend-lighten animate-float-hero [mask-image:radial-gradient(closest-side,black_68%,transparent_100%)]"
                   />
@@ -968,7 +968,7 @@ export default function Storefront({
                   </div>
                 </div>
                 <div className="md:col-span-5 flex justify-center md:justify-end">
-                  <img src="/images/delivery-rider.jpg" alt="Yug Provision Delivery Partner" className="h-56 sm:h-72 object-contain mix-blend-lighten animate-float-slow" />
+                  <img src="https://res.cloudinary.com/dlrmxox6q/image/upload/f_auto,q_auto,w_900/v1797407135/yug-provision/site/site_delivery-rider.jpg" alt="Yug Provision Delivery Partner" className="h-56 sm:h-72 object-contain mix-blend-lighten animate-float-slow" />
                 </div>
               </section>
             )}

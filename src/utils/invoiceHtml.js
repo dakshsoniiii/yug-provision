@@ -1,19 +1,21 @@
+const CLOUD_LOGO_URL = 'https://res.cloudinary.com/dlrmxox6q/image/upload/f_auto,q_auto,w_420/v1797407124/yug-provision/site/site_logo.png';
+
 export async function fetchLogoDataUrl() {
   try {
-    const res = await fetch('/logo.png');
+    const res = await fetch(CLOUD_LOGO_URL);
     const blob = await res.blob();
     return await new Promise((resolve) => {
       const reader = new FileReader();
       reader.onloadend = () => resolve(reader.result);
-      reader.onerror = () => resolve('/logo.png');
+      reader.onerror = () => resolve(CLOUD_LOGO_URL);
       reader.readAsDataURL(blob);
     });
   } catch {
-    return '/logo.png';
+    return CLOUD_LOGO_URL;
   }
 }
 
-export function buildStandaloneInvoiceHtml(order, settings, logoSrc = '/logo.png') {
+export function buildStandaloneInvoiceHtml(order, settings, logoSrc = CLOUD_LOGO_URL) {
   const isPickup = order.fulfillment_type === 'pickup';
   const items = order.items || [];
   const totalMrpSavings = items.reduce(
@@ -204,7 +206,7 @@ export async function downloadInvoicePng(order, settings) {
     await new Promise((res) => {
       img.onload = res;
       img.onerror = res;
-      img.src = '/logo.png';
+      img.src = CLOUD_LOGO_URL;
     });
     if (img.naturalWidth > 0) {
       const h = 58;

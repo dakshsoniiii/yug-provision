@@ -15,7 +15,7 @@ export default function BrandLogo({ variant = 'dark', size = 'md' }) {
       }`}
     >
       <img
-        src="/logo.png"
+        src="https://res.cloudinary.com/dlrmxox6q/image/upload/f_auto,q_auto,w_420/v1797407124/yug-provision/site/site_logo.png"
         alt="Yug Provision — Kirana & Daily Needs"
         className={`${heightCls} w-auto object-contain drop-shadow-sm`}
       />

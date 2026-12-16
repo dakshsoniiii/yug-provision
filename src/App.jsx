@@ -1,8 +1,9 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useRef, lazy, Suspense } from 'react';
 import { apiFetch } from './api';
 import Storefront from './components/Storefront';
-import AdminPanel from './components/AdminPanel';
 import BrandLogo from './components/BrandLogo';
+
+const AdminPanel = lazy(() => import('./components/AdminPanel'));
 
 function isPrivateAdminRoute() {
   return (
@@ -291,15 +292,23 @@ export default function App() {
 
   if (view === 'admin') {
     return (
-      <AdminPanel
-        settings={settings}
-        categories={categories}
-        subcategories={subcategories}
-        areas={areas}
-        coupons={coupons}
-        onBackToStore={backToStore}
-        onRefreshStore={loadStoreData}
-      />
+      <Suspense
+        fallback={
+          <div className="min-h-screen flex items-center justify-center bg-[#013d35] text-[#a6e75b] font-bold text-sm">
+            Loading Admin Store OS...
+          </div>
+        }
+      >
+        <AdminPanel
+          settings={settings}
+          categories={categories}
+          subcategories={subcategories}
+          areas={areas}
+          coupons={coupons}
+          onBackToStore={backToStore}
+          onRefreshStore={loadStoreData}
+        />
+      </Suspense>
     );
   }
 

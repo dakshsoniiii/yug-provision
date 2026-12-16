@@ -149,7 +149,7 @@ function uploadBufferToCloudinary(buffer, originalName) {
   });
 }
 
-app.use(cors());
+app.use(cors({ exposedHeaders: ['ETag'] }));
 app.use(
   compression({
     filter: (req, res) => {
@@ -165,13 +165,18 @@ if (fs.existsSync(uploadsDir)) {
 
 const asyncHandler = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
-// Health Check Endpoint (for Render + Keep-Alive pings)
+// Health Check Endpoint (tiny response for Render + zero-bandwidth Keep-Alive pings)
 app.get('/api/health', (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
   res.json({
     ok: true,
     db: isTurso ? 'turso' : 'local-sqlite',
     media: isCloudinaryConfigured ? 'cloudinary' : 'local-uploads',
   });
+});
+app.head('/api/health', (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.status(200).end();
 });
 
 // Simple Admin PIN check middleware (RAM-cached for instant admin actions)
@@ -581,14 +586,26 @@ app.delete(
 
 // ==================== PUBLIC STORE ENDPOINTS & FAST RAM CACHE ====================
 
-const STORE_CACHE_TTL_MS = 20_000;
+const STORE_CACHE_TTL_MS = 120_000;
 let storeInitCache = { data: null, expiresAt: 0 };
+let storeEtagVersion = String(Date.now());
 
 function invalidateStoreCache(broadcast = true) {
   storeInitCache = { data: null, expiresAt: 0 };
+  storeEtagVersion = String(Date.now());
   if (broadcast && typeof emitSseEvent === 'function') {
     emitSseEvent({ userId: null, event: 'store_update', data: { ts: Date.now() } });
   }
+}
+
+function sendWithStoreEtag(req, res, payload) {
+  const etag = `W/"store-${storeEtagVersion}"`;
+  res.setHeader('ETag', etag);
+  res.setHeader('Cache-Control', 'public, max-age=15, stale-while-revalidate=60');
+  if (req.headers['if-none-match'] === etag) {
+    return res.status(304).end();
+  }
+  return res.json(payload);
 }
 
 async function getStoreInitPayload() {
@@ -613,17 +630,17 @@ async function getStoreInitPayload() {
 // Single fast combined storefront endpoint (settings + categories + areas + coupons + products)
 app.get(
   '/api/store/init',
-  asyncHandler(async (_req, res) => {
-    res.json(await getStoreInitPayload());
+  asyncHandler(async (req, res) => {
+    return sendWithStoreEtag(req, res, await getStoreInitPayload());
   })
 );
 
 // Get full bootstrap data for storefront (settings, categories, areas, coupons)
 app.get(
   '/api/store/bootstrap',
-  asyncHandler(async (_req, res) => {
-    const { settings, categories, areas, coupons } = await getStoreInitPayload();
-    res.json({ settings, categories, areas, coupons });
+  asyncHandler(async (req, res) => {
+    const { settings, categories, subcategories, areas, coupons } = await getStoreInitPayload();
+    return sendWithStoreEtag(req, res, { settings, categories, subcategories, areas, coupons });
   })
 );
 
@@ -647,7 +664,7 @@ app.get(
     const { category, subcategory, search, featured, includeInactive } = req.query;
     if (!includeInactive && (!category || category === 'all') && (!subcategory || subcategory === 'all') && !search && featured !== '1') {
       const { products } = await getStoreInitPayload();
-      return res.json(products);
+      return sendWithStoreEtag(req, res, products);
     }
 
     let sql = 'SELECT * FROM products WHERE 1=1';

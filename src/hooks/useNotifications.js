@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { apiFetch } from '../api';
+import { apiFetch, API_BASE } from '../api';
 
 function getViewerKey(userId) {
   if (userId) return `u:${userId}`;
@@ -303,17 +303,23 @@ export function useNotifications(userId, onRefreshStore) {
     let es = null;
     let reconnectTimer = null;
     let closedByCleanup = false;
+    let retryDelayMs = 3000;
+    let lastWakeSyncAt = Date.now();
 
     const connectSse = () => {
-      if (closedByCleanup) return;
+      if (closedByCleanup || document.hidden) return;
       try {
         if (es) es.close();
       } catch (_) {}
 
       const token = localStorage.getItem('yug_user_token') || '';
       es = new EventSource(
-        `/api/events?viewer_key=${encodeURIComponent(viewerKey)}&token=${encodeURIComponent(token)}`
+        `${API_BASE}/events?viewer_key=${encodeURIComponent(viewerKey)}&token=${encodeURIComponent(token)}`
       );
+
+      es.onopen = () => {
+        retryDelayMs = 3000;
+      };
 
       es.addEventListener('notification', (ev) => {
         try {
@@ -346,19 +352,28 @@ export function useNotifications(userId, onRefreshStore) {
           es.close();
         } catch (_) {}
         clearTimeout(reconnectTimer);
-        reconnectTimer = setTimeout(connectSse, 2000);
+        if (!document.hidden) {
+          const wait = retryDelayMs;
+          retryDelayMs = Math.min(30000, retryDelayMs * 2);
+          reconnectTimer = setTimeout(connectSse, wait);
+        }
       };
     };
 
     connectSse();
 
     // Critical for iPhone Add-to-Home-Screen PWA & Android background resume:
-    // iOS suspends JS timers when backgrounded; wake immediately when user returns!
+    // iOS suspends JS timers when backgrounded; wake cleanly with 15s throttle so tab switches don't burn egress!
     const handleForegroundWake = () => {
       if (document.visibilityState && document.visibilityState !== 'visible') return;
-      loadNotifications({ popupIfNew: true });
-      if (onRefreshStore) onRefreshStore();
+      const now = Date.now();
+      if (now - lastWakeSyncAt >= 15000) {
+        lastWakeSyncAt = now;
+        loadNotifications({ popupIfNew: true });
+        if (onRefreshStore) onRefreshStore();
+      }
       if (!es || es.readyState === EventSource.CLOSED) {
+        retryDelayMs = 3000;
         connectSse();
       }
     };

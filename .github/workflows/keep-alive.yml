@@ -1,0 +1,15 @@
+name: Keep Render Server Awake (Free)
+
+on:
+  schedule:
+    # Ping tiny /api/health (~110 bytes) every 12 minutes so Render never hits 15-min inactivity sleep
+    - cron: '*/12 * * * *'
+  workflow_dispatch:
+
+jobs:
+  ping-render:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping Yug Provision /api/health
+        run: |
+          curl -fsS --max-time 30 https://yug-provision-jobat.onrender.com/api/health

@@ -104,7 +104,9 @@ export default function AdminPanel({ settings, categories, subcategories = [], a
   useEffect(() => {
     if (!pin) return;
     loadAdminData(pin);
-    const interval = setInterval(() => loadAdminData(pin), 15000);
+    const interval = setInterval(() => {
+      if (!document.hidden) loadAdminData(pin);
+    }, 45000);
     return () => clearInterval(interval);
   }, [pin, loadAdminData]);
 

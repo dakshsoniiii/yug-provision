@@ -1,4 +1,4 @@
-const API_BASE = '/api';
+export const API_BASE = (import.meta.env.VITE_API_BASE || '/api').replace(/\/$/, '');
 
 export async function apiFetch(path, options = {}) {
   const { adminPin, userToken, body, headers = {}, ...rest } = options;

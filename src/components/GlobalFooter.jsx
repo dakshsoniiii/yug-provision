@@ -10,6 +10,7 @@ import {
   MessageCircle,
 } from 'lucide-react';
 import BrandLogo from './BrandLogo';
+import StoreMapSection from './StoreMapSection';
 
 function buildFaqs(settings) {
   const hours = settings?.open_hours || '7:30 AM – 10:00 PM (Daily)';
@@ -125,6 +126,11 @@ export default function GlobalFooter({
               ))}
             </div>
           </div>
+        </div>
+
+        {/* Interactive Google Maps Store Pin & Delivery Coverage */}
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 pt-8">
+          <StoreMapSection settings={settings} areas={areas} compact />
         </div>
       </section>
 

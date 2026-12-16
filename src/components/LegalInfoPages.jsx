@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { apiFetch } from '../api';
 import BrandLogo from './BrandLogo';
+import StoreMapSection from './StoreMapSection';
 
 export default function LegalInfoPages({ page, settings, areas, onBackHome, onNavigate, onAccountDeleted }) {
   const [form, setForm] = useState({ name: '', phone: '', email: '', subject: 'General Inquiry', message: '' });
@@ -162,14 +163,24 @@ export default function LegalInfoPages({ page, settings, areas, onBackHome, onNa
                   </div>
                 </div>
               </div>
-              <a
-                href={`https://wa.me/${(settings.whatsapp || '').replace(/\D/g, '')}`}
-                target="_blank"
-                rel="noreferrer"
-                className="w-full py-3 rounded-full bg-[#a6e75b] text-[#013d35] font-black text-xs flex items-center justify-center gap-2"
-              >
-                <MessageCircle className="w-4 h-4" /> Chat on WhatsApp
-              </a>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                <a
+                  href={`https://wa.me/${(settings.whatsapp || '').replace(/\D/g, '')}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="py-3 rounded-full bg-[#a6e75b] text-[#013d35] font-black text-xs flex items-center justify-center gap-1.5"
+                >
+                  <MessageCircle className="w-4 h-4" /> Chat on WhatsApp
+                </a>
+                <a
+                  href="https://share.google/XKLeeYLiypDTEpdwf"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="py-3 rounded-full bg-white/15 hover:bg-white/25 text-white font-bold text-xs flex items-center justify-center gap-1.5"
+                >
+                  <MapPin className="w-4 h-4 text-[#a6e75b]" /> Google Maps Pin
+                </a>
+              </div>
             </div>
 
             <div className="rounded-3xl bg-[#f7f8f7] border border-[#eaedeb] p-5 space-y-2">
@@ -248,6 +259,10 @@ export default function LegalInfoPages({ page, settings, areas, onBackHome, onNa
                 {sending ? 'Sending...' : 'Send Message'}
               </button>
             </form>
+          </div>
+
+          <div className="lg:col-span-12">
+            <StoreMapSection settings={settings} areas={areas} />
           </div>
         </div>
       )}

@@ -5,7 +5,7 @@ const DEFAULT_SETTINGS = {
   store_name_hi: 'युग प्रोविज़न',
   tagline: "Jobat's #1 Kirana & Doorstep Grocery Store",
   city: 'Jobat, Dist. Alirajpur (MP) - 457990',
-  address: 'Main Market, Jawahar Marg, Jobat, MP 457990',
+  address: 'CH8C+5H2, Kila Jobat Rd, Jobat, MP 457990',
   phone: '9876543210',
   whatsapp: '919876543210',
   upi_id: 'yugprovision@upi',

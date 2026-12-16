@@ -61,7 +61,8 @@ export default function AdminPanel({ settings, categories, subcategories = [], a
   const [editingSubcat, setEditingSubcat] = useState(null);
 
   const [settingsForm, setSettingsForm] = useState({ ...settings, admin_pin: '' });
-  const [newArea, setNewArea] = useState({ name: '', eta: '20-30 mins', fee: '10', min_order: '99' });
+  const [newArea, setNewArea] = useState({ name: '', eta: '20-30 mins', fee: '0', min_order: '99' });
+  const [editingArea, setEditingArea] = useState(null);
   const [newCoupon, setNewCoupon] = useState({ code: '', type: 'flat', value: '', min_order: '299', description: '' });
   const [printOrder, setPrintOrder] = useState(null);
   const [statusMsg, setStatusMsg] = useState('');
@@ -339,9 +340,27 @@ export default function AdminPanel({ settings, categories, subcategories = [], a
     e.preventDefault();
     await withBusy('add-area', async () => {
       await apiFetch('/admin/areas', { method: 'POST', adminPin: pin, body: newArea });
-      setNewArea({ name: '', eta: '20-30 mins', fee: '10', min_order: '99' });
+      setNewArea({ name: '', eta: '20-30 mins', fee: '0', min_order: '99' });
       onRefreshStore();
       flash('Delivery area added!');
+    });
+  }
+
+  async function handleSaveAreaEdit(area) {
+    await withBusy(`edit-area-${area.id}`, async () => {
+      await apiFetch(`/admin/areas/${area.id}`, {
+        method: 'PATCH',
+        adminPin: pin,
+        body: {
+          name: area.name,
+          eta: area.eta,
+          fee: Number(area.fee) || 0,
+          min_order: Number(area.min_order) || 0,
+        },
+      });
+      setEditingArea(null);
+      onRefreshStore();
+      flash(`Updated ward "${area.name}"`);
     });
   }
 
@@ -1584,33 +1603,138 @@ export default function AdminPanel({ settings, categories, subcategories = [], a
 
             <div className="space-y-5">
               <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
-                <h3 className="font-black text-slate-900 text-base">Jobat Delivery Wards / Areas</h3>
-                <form onSubmit={handleAddArea} className="grid grid-cols-4 gap-2 text-xs">
-                  <input required placeholder="Area name" value={newArea.name} onChange={(e) => setNewArea({ ...newArea, name: e.target.value })} className="col-span-2 px-2.5 py-2 border border-slate-200 rounded-xl" />
-                  <input placeholder="ETA" value={newArea.eta} onChange={(e) => setNewArea({ ...newArea, eta: e.target.value })} className="px-2.5 py-2 border border-slate-200 rounded-xl" />
+                <div className="flex items-center justify-between">
+                  <h3 className="font-black text-slate-900 text-base">Jobat Delivery Wards / Areas</h3>
+                  <span className="text-[11px] font-bold text-slate-400">Set Fee ₹0 for Free Delivery</span>
+                </div>
+                <form onSubmit={handleAddArea} className="grid grid-cols-2 sm:grid-cols-12 gap-2 text-xs bg-slate-50 p-2.5 rounded-xl border border-slate-200">
+                  <input
+                    required
+                    placeholder="Area / Ward name *"
+                    value={newArea.name}
+                    onChange={(e) => setNewArea({ ...newArea, name: e.target.value })}
+                    className="col-span-2 sm:col-span-5 px-2.5 py-2 border border-slate-200 rounded-xl bg-white"
+                  />
+                  <input
+                    placeholder="ETA (e.g. 20-30 mins)"
+                    value={newArea.eta}
+                    onChange={(e) => setNewArea({ ...newArea, eta: e.target.value })}
+                    className="sm:col-span-3 px-2.5 py-2 border border-slate-200 rounded-xl bg-white"
+                  />
+                  <input
+                    type="number"
+                    min="0"
+                    placeholder="Fee ₹"
+                    title="Delivery Fee (₹)"
+                    value={newArea.fee}
+                    onChange={(e) => setNewArea({ ...newArea, fee: e.target.value })}
+                    className="sm:col-span-2 px-2.5 py-2 border border-slate-200 rounded-xl bg-white"
+                  />
+                  <input
+                    type="number"
+                    min="0"
+                    placeholder="Min ₹"
+                    title="Minimum Order (₹)"
+                    value={newArea.min_order}
+                    onChange={(e) => setNewArea({ ...newArea, min_order: e.target.value })}
+                    className="sm:col-span-2 px-2.5 py-2 border border-slate-200 rounded-xl bg-white"
+                  />
                   <button
                     type="submit"
                     disabled={busyKey === 'add-area'}
-                    className="bg-slate-900 text-white font-bold rounded-xl cursor-pointer disabled:opacity-75 flex items-center justify-center gap-1"
+                    className="col-span-2 sm:col-span-12 py-2 bg-slate-900 hover:bg-slate-800 text-white font-bold rounded-xl cursor-pointer disabled:opacity-75 flex items-center justify-center gap-1"
                   >
                     {busyKey === 'add-area' && <Loader2 className="w-3 h-3 animate-spin" />}
-                    {busyKey === 'add-area' ? 'Adding...' : '+ Add'}
+                    {busyKey === 'add-area' ? 'Adding Ward...' : '+ Add Delivery Ward / Area'}
                   </button>
                 </form>
-                <div className="divide-y divide-slate-100 max-h-44 overflow-y-auto text-xs">
-                  {areas.map((a) => (
-                    <div key={a.id} className="py-2 flex items-center justify-between">
-                      <span><b>{a.name}</b> ({a.eta} • {a.fee === 0 ? 'Free' : `₹${a.fee}`})</span>
-                      <button
-                        disabled={busyKey === `del-area-${a.id}`}
-                        onClick={() => withBusy(`del-area-${a.id}`, async () => { await apiFetch(`/admin/areas/${a.id}`, { method: 'DELETE', adminPin: pin }); onRefreshStore(); })}
-                        className="text-rose-500 hover:underline cursor-pointer disabled:opacity-70 inline-flex items-center gap-1"
-                      >
-                        {busyKey === `del-area-${a.id}` && <Loader2 className="w-3 h-3 animate-spin" />}
-                        {busyKey === `del-area-${a.id}` ? 'Removing...' : 'Remove'}
-                      </button>
-                    </div>
-                  ))}
+                <div className="divide-y divide-slate-100 max-h-64 overflow-y-auto text-xs">
+                  {areas.map((a) => {
+                    const isEd = editingArea?.id === a.id;
+                    return (
+                      <div key={a.id} className="py-2.5">
+                        {isEd ? (
+                          <div className="grid grid-cols-2 sm:grid-cols-12 gap-1.5 bg-emerald-50/70 p-2 rounded-xl border border-emerald-200">
+                            <input
+                              value={editingArea.name}
+                              onChange={(e) => setEditingArea({ ...editingArea, name: e.target.value })}
+                              placeholder="Area name"
+                              className="col-span-2 sm:col-span-5 px-2 py-1.5 border rounded-lg bg-white font-bold"
+                            />
+                            <input
+                              value={editingArea.eta}
+                              onChange={(e) => setEditingArea({ ...editingArea, eta: e.target.value })}
+                              placeholder="ETA"
+                              className="sm:col-span-3 px-2 py-1.5 border rounded-lg bg-white"
+                            />
+                            <input
+                              type="number"
+                              min="0"
+                              value={editingArea.fee}
+                              onChange={(e) => setEditingArea({ ...editingArea, fee: e.target.value })}
+                              placeholder="Fee ₹"
+                              title="Delivery Fee ₹"
+                              className="sm:col-span-2 px-2 py-1.5 border rounded-lg bg-white font-bold"
+                            />
+                            <input
+                              type="number"
+                              min="0"
+                              value={editingArea.min_order}
+                              onChange={(e) => setEditingArea({ ...editingArea, min_order: e.target.value })}
+                              placeholder="Min ₹"
+                              title="Min Order ₹"
+                              className="sm:col-span-2 px-2 py-1.5 border rounded-lg bg-white"
+                            />
+                            <div className="col-span-2 sm:col-span-12 flex items-center justify-end gap-1.5 pt-1">
+                              <button
+                                type="button"
+                                onClick={() => handleSaveAreaEdit(editingArea)}
+                                disabled={busyKey === `edit-area-${a.id}`}
+                                className="px-3 py-1 rounded-lg bg-emerald-600 text-white font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-75"
+                              >
+                                {busyKey === `edit-area-${a.id}` ? <Loader2 className="w-3 h-3 animate-spin" /> : <Check className="w-3 h-3" />}
+                                Save
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setEditingArea(null)}
+                                className="px-2.5 py-1 rounded-lg bg-slate-200 text-slate-700 font-bold cursor-pointer"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="min-w-0">
+                              <b>{a.name}</b>{' '}
+                              <span className="text-slate-500">
+                                ({a.eta} • {Number(a.fee) === 0 ? 'Free' : `₹${a.fee}`} • Min ₹{a.min_order ?? 99})
+                              </span>
+                            </span>
+                            <div className="flex items-center gap-2 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => setEditingArea({ ...a, fee: String(a.fee ?? 0), min_order: String(a.min_order ?? 99) })}
+                                className="text-emerald-700 hover:underline font-bold cursor-pointer inline-flex items-center gap-1"
+                              >
+                                <Pencil className="w-3 h-3" /> Edit
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busyKey === `del-area-${a.id}`}
+                                onClick={() => withBusy(`del-area-${a.id}`, async () => { await apiFetch(`/admin/areas/${a.id}`, { method: 'DELETE', adminPin: pin }); onRefreshStore(); })}
+                                className="text-rose-500 hover:underline cursor-pointer disabled:opacity-70 inline-flex items-center gap-1"
+                              >
+                                {busyKey === `del-area-${a.id}` && <Loader2 className="w-3 h-3 animate-spin" />}
+                                {busyKey === `del-area-${a.id}` ? 'Removing...' : 'Remove'}
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
 

@@ -2199,16 +2199,47 @@ app.post(
   requireAdmin,
   asyncHandler(async (req, res) => {
     const { name, eta, fee, min_order } = req.body;
-    if (!name) return res.status(400).json({ error: 'Area name required' });
+    if (!name || !String(name).trim()) return res.status(400).json({ error: 'Area name required' });
+    const feeVal = fee !== undefined && fee !== '' ? Math.max(0, Number(fee) || 0) : 0;
+    const minVal = min_order !== undefined && min_order !== '' ? Math.max(0, Number(min_order) || 0) : 99;
     const info = await dbRun(
       'INSERT INTO delivery_areas (name, eta, fee, min_order, is_active) VALUES (?, ?, ?, ?, 1)',
-      name.trim(),
+      String(name).trim(),
       eta || '25-35 mins',
-      Number(fee) || 0,
-      Number(min_order) || 99
+      feeVal,
+      minVal
     );
     invalidateStoreCache();
     res.status(201).json(await dbGet('SELECT * FROM delivery_areas WHERE id = ?', info.lastInsertRowid));
+  })
+);
+
+app.patch(
+  '/api/admin/areas/:id',
+  requireAdmin,
+  asyncHandler(async (req, res) => {
+    const { id } = req.params;
+    const existing = await dbGet('SELECT * FROM delivery_areas WHERE id = ?', id);
+    if (!existing) return res.status(404).json({ error: 'Delivery area not found' });
+
+    const { name, eta, fee, min_order, is_active } = req.body;
+    const nextName = name !== undefined && String(name).trim() ? String(name).trim() : existing.name;
+    const nextEta = eta !== undefined && String(eta).trim() ? String(eta).trim() : existing.eta;
+    const nextFee = fee !== undefined && fee !== '' ? Math.max(0, Number(fee) || 0) : existing.fee;
+    const nextMin = min_order !== undefined && min_order !== '' ? Math.max(0, Number(min_order) || 0) : existing.min_order;
+    const nextActive = is_active !== undefined ? (is_active ? 1 : 0) : existing.is_active;
+
+    await dbRun(
+      'UPDATE delivery_areas SET name = ?, eta = ?, fee = ?, min_order = ?, is_active = ? WHERE id = ?',
+      nextName,
+      nextEta,
+      nextFee,
+      nextMin,
+      nextActive,
+      id
+    );
+    invalidateStoreCache();
+    res.json(await dbGet('SELECT * FROM delivery_areas WHERE id = ?', id));
   })
 );
 

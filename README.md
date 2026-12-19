@@ -8,7 +8,7 @@ Full-stack ready-to-shop grocery store & super-fast admin panel built for **Yug 
 - **Jobat Ward & Area Delivery**: Select Jobat localities with ETA & delivery fees, plus automatic Free Delivery progress bar (default above ₹299).
 - **Kirana Parchhi / List Order**: Customers can type a grocery list or upload a photo of a handwritten list.
 - **Checkout & Tracking**: Cash on Delivery (COD), UPI QR/Pay Now, Monthly Khata, Coupon Codes (`JOBAT50`, `YUG10`, `RASHAN100`), Printable Bills, WhatsApp Order Summary, and Live Order Tracking.
-- **⚡ Super-Fast Admin Panel** (`Admin` button or `/#admin`, Default PIN: `1234`):
+- **⚡ Super-Fast Admin Panel*
   1. **10-Second Rapid Add**: Auto-detects category from product name, 1-click weight pills, `Ctrl+V` clipboard image paste, drag-and-drop photo.
   2. **Multi-Row Spreadsheet Grid**: Enter 5–20 products like Excel and save all in 1 click.
   3. **Multi-Photo Bulk Drop**: Drop 10–40 product photos at once, enter prices, publish all.
